@@ -1,5 +1,5 @@
 NAME         TASKBAR
-DESCRIPTION  'Win95-Style Start Menu & Taskbar for Windows 3.1'
+DESCRIPTION  'Start Menu, 4 Virtual Desktops & Taskbar for Windows 3.1'
 EXETYPE      WINDOWS
 STUB         'WINSTUB.EXE'
 CODE         PRELOAD MOVEABLE DISCARDABLE
@@ -7,5 +7,6 @@ DATA         PRELOAD MOVEABLE MULTIPLE
 HEAPSIZE     4096
 STACKSIZE    8192
 EXPORTS
-    WndProc     @1
-    FindTaskWnd @2
+    WndProc        @1
+    FindTaskWnd    @2
+    CollectDeskWnd @3

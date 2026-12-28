@@ -50,11 +50,13 @@ BEGIN
         BEGIN
             MENUITEM    "&Find...",        M_FIND
             MENUITEM    "Find &Next\tF3",  M_FINDNEXT
+            MENUITEM    SEPARATOR
+            MENUITEM    "&Go To...\tCtrl+G", M_GOTO
         END
 
     POPUP   "&Gemini"
         BEGIN
-            MENUITEM    "&Ask Gemini (COM2)\tF6", M_GEMINI_ASK
+            MENUITEM    "&Ask Gemini (HTTP)\tF6", M_GEMINI_ASK
             MENUITEM    "&Dream App From Note",   M_GEMINI_DREAM
             MENUITEM    SEPARATOR
             MENUITEM    "&Word/Line Stats",       M_GEMINI_STATS
@@ -83,6 +85,7 @@ BEGIN
     "^X",      M_CUT
     "^C",      M_COPY
     "^V",      M_PASTE
+    "^G",      M_GOTO
 END
 
 /* Allow exit using ^C, ^D or ^Z during Setup */
@@ -98,6 +101,7 @@ BEGIN
     "^X",      M_CUT
     "^C",      M_COPY
     "^V",      M_PASTE
+    "^G",      M_GOTO
     VK_ESCAPE, M_EXIT,     VIRTKEY
     0x43,      M_EXIT,     VIRTKEY, CONTROL
     0x44,      M_EXIT,     VIRTKEY, CONTROL

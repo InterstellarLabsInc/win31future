@@ -1,0 +1,11 @@
+LIBRARY      FUTURECP
+DESCRIPTION  'Windows 3.1 Future Edition Control Panel Applet'
+EXETYPE      WINDOWS
+STUB         'WINSTUB.EXE'
+CODE         PRELOAD MOVEABLE DISCARDABLE
+DATA         PRELOAD MOVEABLE SINGLE
+HEAPSIZE     2048
+EXPORTS
+    CPlApplet       @1
+    FutureCpWndProc @2
+    WEP             @3 RESIDENTNAME

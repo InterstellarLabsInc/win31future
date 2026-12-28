@@ -102,6 +102,7 @@ typedef struct tagDATEFORMAT
 #define M_GEMINI_DREAM  92
 #define M_GEMINI_STATS  93
 #define M_EXIT          28
+#define M_GOTO          29
 
 #define M_USEHELP       40
 #define M_SEARCHHELP    41

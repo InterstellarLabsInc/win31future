@@ -128,6 +128,165 @@ static void NPSize(
                          cyNew-CYMARGIN-CYMARGIN, TRUE);
 }
 
+static BOOL g_fGotoOpen = FALSE;
+static HWND g_hwndGoto = NULL;
+static HWND g_hwndGotoEdit = NULL;
+static int  g_nGotoLine = 1;
+static BOOL g_fGotoOK = FALSE;
+
+long FAR GotoDlgProc(
+    HWND     hwnd,
+    unsigned msg,
+    WORD     wParam,
+    LONG     lParam)
+{
+    char szNum[16];
+    int  i;
+    int  val;
+
+    switch (msg)
+    {
+        case WM_COMMAND:
+            if (wParam == IDOK)
+            {
+                GetWindowText(g_hwndGotoEdit, szNum, sizeof(szNum));
+                val = 0;
+                for (i = 0; szNum[i] >= '0' && szNum[i] <= '9'; i++)
+                    val = val * 10 + (szNum[i] - '0');
+                g_nGotoLine = val;
+                g_fGotoOK = TRUE;
+                DestroyWindow(hwnd);
+                return 0L;
+            }
+            if (wParam == IDCANCEL)
+            {
+                g_fGotoOK = FALSE;
+                DestroyWindow(hwnd);
+                return 0L;
+            }
+            break;
+
+        case WM_CLOSE:
+            g_fGotoOK = FALSE;
+            DestroyWindow(hwnd);
+            return 0L;
+
+        case WM_DESTROY:
+            g_fGotoOpen = FALSE;
+            g_hwndGoto = NULL;
+            g_hwndGotoEdit = NULL;
+            return 0L;
+    }
+    return DefWindowProc(hwnd, msg, wParam, lParam);
+}
+
+static void DoGoToLine(HWND hwndParent)
+{
+    WNDCLASS wc;
+    MSG      msg;
+    RECT     rcP;
+    char     szPrompt[48];
+    char     szCur[16];
+    int      nLines;
+    int      curLine;
+    int      idx;
+    int      x;
+    int      y;
+    DWORD    dwSel;
+
+    if (g_fGotoOpen)
+        return;
+
+    nLines = (int)SendMessage(hwndEdit, EM_GETLINECOUNT, 0, 0L);
+    if (nLines < 1) nLines = 1;
+    dwSel = SendMessage(hwndEdit, EM_GETSEL, 0, 0L);
+    curLine = (int)SendMessage(hwndEdit, EM_LINEFROMCHAR, LOWORD(dwSel), 0L) + 1;
+
+    if (!GetClassInfo(hInstanceNP, "NpGotoLineCls", &wc))
+    {
+        wc.style = CS_HREDRAW | CS_VREDRAW;
+        wc.lpfnWndProc = GotoDlgProc;
+        wc.cbClsExtra = 0;
+        wc.cbWndExtra = 0;
+        wc.hInstance = hInstanceNP;
+        wc.hIcon = NULL;
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+        wc.hbrBackground = GetStockObject(LTGRAY_BRUSH);
+        wc.lpszMenuName = NULL;
+        wc.lpszClassName = "NpGotoLineCls";
+        if (!RegisterClass(&wc))
+            return;
+    }
+
+    GetWindowRect(hwndParent, &rcP);
+    x = rcP.left + (rcP.right - rcP.left - 224) / 2;
+    y = rcP.top + (rcP.bottom - rcP.top - 110) / 2;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+
+    g_fGotoOK = FALSE;
+    g_nGotoLine = curLine;
+    g_hwndGoto = CreateWindow("NpGotoLineCls", "Go To Line",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        x, y, 224, 110, hwndParent, NULL, hInstanceNP, NULL);
+    if (!g_hwndGoto)
+        return;
+
+    wsprintf(szPrompt, "Line number (1 - %d):", nLines);
+    CreateWindow("STATIC", szPrompt,
+        WS_CHILD | WS_VISIBLE,
+        12, 10, 194, 18, g_hwndGoto, NULL, hInstanceNP, NULL);
+
+    wsprintf(szCur, "%d", curLine);
+    g_hwndGotoEdit = CreateWindow("EDIT", szCur,
+        WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL,
+        12, 30, 194, 22, g_hwndGoto, (HMENU)100, hInstanceNP, NULL);
+
+    CreateWindow("BUTTON", "OK",
+        WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP,
+        36, 58, 68, 22, g_hwndGoto, (HMENU)IDOK, hInstanceNP, NULL);
+    CreateWindow("BUTTON", "Cancel",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
+        116, 58, 68, 22, g_hwndGoto, (HMENU)IDCANCEL, hInstanceNP, NULL);
+
+    g_fGotoOpen = TRUE;
+    EnableWindow(hwndParent, FALSE);
+    SetFocus(g_hwndGotoEdit);
+    SendMessage(g_hwndGotoEdit, EM_SETSEL, 0, MAKELONG(0, -1));
+
+    while (g_fGotoOpen && GetMessage((LPMSG)&msg, NULL, 0, 0))
+    {
+        if (msg.message == WM_KEYDOWN)
+        {
+            if (msg.wParam == VK_RETURN)
+            {
+                SendMessage(g_hwndGoto, WM_COMMAND, IDOK, 0L);
+                continue;
+            }
+            if (msg.wParam == VK_ESCAPE)
+            {
+                SendMessage(g_hwndGoto, WM_COMMAND, IDCANCEL, 0L);
+                continue;
+            }
+        }
+        TranslateMessage((LPMSG)&msg);
+        DispatchMessage((LPMSG)&msg);
+    }
+
+    EnableWindow(hwndParent, TRUE);
+    SetActiveWindow(hwndParent);
+    SetFocus(hwndEdit);
+
+    if (g_fGotoOK)
+    {
+        if (g_nGotoLine < 1) g_nGotoLine = 1;
+        if (g_nGotoLine > nLines) g_nGotoLine = nLines;
+        idx = (int)SendMessage(hwndEdit, EM_LINEINDEX, g_nGotoLine - 1, 0L);
+        if (idx >= 0)
+            SendMessage(hwndEdit, EM_SETSEL, FALSE, MAKELONG(idx, idx));
+    }
+}
+
 /* Notepad command proc - called whenever notepad gets WM_COMMAND
    message.    wParam passed as cmd */
 static int NPCommand(
@@ -271,6 +430,10 @@ static int NPCommand(
                 FR.wFindWhatLen       = CCHKEYMAX;
                 hDlgFind = FindText ((LPFINDREPLACE)&FR);
               }
+            break;
+
+        case M_GOTO:
+            DoGoToLine(hwnd);
             break;
 
         case M_ABOUT:
