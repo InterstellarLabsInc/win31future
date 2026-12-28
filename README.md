@@ -1,122 +1,105 @@
-# Windows 3.1 RTM (March 1992) — Source Build & Lab Add-Ons
+# win31future — Windows 3.1 RTM (March 1992) + Live COM2 Gemini & Dreamware
 
-A complete build of the genuine **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)** source tree compiled using the original 1992 Microsoft 16-bit/32-bit toolchain (`CL.EXE` C 6.0, `MASM` 5.10A/5.10B, `LINK` 5.20, `LINK386`, `RC` 3.10, `XMSMAKE`, `DEVLIB`) inside **DOSBox-X**, with custom 1992-era C 6.0 / MASM add-ons and source modifications.
+A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)** source tree compiled with the original 1992 Microsoft 16-bit/32-bit toolchain (`CL.EXE` C 6.0, `MASM` 5.10A/5.10B, `LINK` 5.20, `LINK386`, `RC` 3.10, `XMSMAKE`, `DEVLIB`) inside **DOSBox-X**—pushed into an alternate timeline with a **live `COM2` Gemini AI bridge**, **on-the-fly Dreamware compilation**, a **Windows 95-style Start bar**, a **Wolfenstein-style 3D raycaster**, a **direct Yamaha OPL3 FM synthesizer**, **instant live themes**, and **custom screen savers**.
 
-> **Why DOSBox-X instead of Parallels on Apple Silicon?**
-> Even when passing `-d win-311` to `prlctl create`, Parallels Desktop 27.1.0 on ARM64 Macs wraps the VM in `efi-arm64` / `type=arm` (`MonitorArm`). DOSBox-X gives genuine 386 real mode, 286 protected mode (`DOSX.EXE` + `KRNL286.EXE`), 386 Enhanced Mode (`WIN386.EXE` + Ring-0 VxDs), Sound Blaster 16 + OPL3 audio, and S3 / Video7 256-color SuperVGA inside a native macOS SDL2 window.
+## Screenshots
+
+### Clean Default Boot (Discover Everything Inside Program Manager)
+![Clean Windows 3.1 Boot](docs/clean_boot.png)
+
+### Live `COM2` Gemini AI + `TASKBAR` + `RAY92` + `FM92` + `THEME92`
+![Live COM2 Gemini ASK](docs/backflip_ask.png)
+
+### Live Dreamware: AI Writes 16-bit C 6.0 → Compiles `DREAM.EXE` → Auto-Launches
+![Live COM2 Dreamware](docs/backflip_dream.png)
+
+> *In the screenshot above, `GEMINI92.EXE` sent `"a colorful bouncing rainbow circles and retro starfield animation"` over `COM2` → `geminid.py` called live `agy` → Microsoft C 6.0 compiled `DREAM.EXE` (`7,744 B`) on the first try → Windows 3.1 auto-launched it live alongside `[ DREAM ]` on the taskbar.*
 
 ---
 
 ## Quick Start
 
-### 1. Install DOSBox-X (macOS)
+### 1. Prerequisites (macOS)
 
 ```bash
 brew install dosbox-x
+# Ensure `agy` CLI is installed and authenticated for live COM2 AI features
 ```
 
-### 2. Boot Windows 3.1
+### 2. Clean Default Boot (Recommended)
 
-From this directory (`/Users/faisalabid/Development/workspace/win31-1992`):
+Opens straight to a spotless `800×600` (`SUPERVGA.DRV`) **Program Manager** with **`Main`** open and **`Accessories`**, **`Games`**, **`1992+ Lab`**, and **`Gemini 1992+`** neatly lined up to discover:
 
 ```bash
-# Standard Mode (DOSX.EXE + KRNL286.EXE)
 dosbox-x -conf dosbox-run.conf
-
-# 386 Enhanced Mode (WIN386.EXE + KRNL386.EXE + 28 VxDs + LABVXD.386)
-dosbox-x -conf dosbox-run-386.conf
 ```
 
-Use `dosbox-run.conf` for Standard Mode or `dosbox-run-386.conf` for Enhanced Mode.
+### 3. Live `COM2` Gemini + Full Showcase
 
-### 3. Switch Display Drivers (`windows/SYSTEM.INI` `[boot]`)
+Starts `geminid.py` (`127.0.0.1:1992` ↔ DOSBox-X `serial2=nullmodem`), opens `TASKBAR.EXE`, `RAY92.EXE`, `FM92.EXE`, `THEME92.EXE`, and `GEMINI92.EXE`, and restores the clean boot config on exit:
 
-| Driver | Mode | `SYSTEM.INI` setting | Verification |
-|---|---|---|---|
-| `SUPERVGA.DRV` *(default)* | **800×600, 16 colors** | `display.drv=supervga.drv` | Verified live (`BOOTLOG` + screenshot) |
-| `VGA.DRV` | 640×480, 16 colors | `display.drv=vga.drv` | Verified live (`BOOTLOG`) |
-| `V7VGA.DRV` | Video7 256-color SVGA | `display.drv=v7vga.drv` | Compiled & loads (`DOSBox-X svga_s3` lacks Video7 `INT 10h AH=6F05`, so display garbles unless run on Video7 hardware/emulator) |
+```bash
+./LAUNCH_DEMO.SH
+```
 
-### Boot Verification Status
-
-- **Standard Mode (`WIN /S /N /B`, default `dosbox-run.conf`)**: Verified end-to-end with `800×600` `SUPERVGA.DRV` — boots straight into `Program Manager` with `1992+ Lab`, `Main`, `Accessories`, and `Games` groups plus live `CLOCK.EXE` (`[15023K free]`), `CUBE3D.EXE`, `PLASMA.EXE`, and `SPYPRO.EXE` (`349` heap items, `15046 KB` free). Run `./VERIFY.SH` to check all binaries and `BOOTLOG.TXT`.
-- **386 Enhanced Mode (`WIN /3 /N /B`, `dosbox-run-386.conf`)**: `WIN386.EXE` (532 KB), `VMM.386`, all 28 core VxDs, `WINOA386.MOD`, `VGA.3GR`, `PIFEDIT.EXE`, `CPWIN386.CPL`, and custom `LABVXD.386` all compile cleanly. Under DOSBox-X 2026.12.01, `WIN /3` enters Enhanced Mode and reaches the `PAGEFILE` VxD callout before hitting `#UD` (`INT 6`) on `core=normal` / stalling on `core=dynamic`.
-
-### 4. Audio (`windows/SYSTEM.INI`)
-
-Sound Blaster 16 + OPL3 is configured via `SNDBLST2.DRV` and `MSADLIB.DRV` (`port=220`, `int=7`, `dmachannel=1`). Launch **`PLAY92.EXE`** to play `TADA.WAV`, `CHIMES.WAV`, `CHORD.WAV`, `DING.WAV`, and FM-synthesized `CANYON.MID`.
+*(For manual `COM2` sessions without auto-launching the showcase suite, run `python3 geminid.py` in one terminal and `dosbox-x -conf dosbox-run-gemini.conf` in another, then double-click `Gemini 1992+ → Gemini AI`.)*
 
 ---
 
-## What Was Built From the Original 1992 Source Tree
+## What Was Added to Windows 3.1
 
-### Core OS & Subsystem Binaries (`win31/build/nodebug/`)
+### 1. Live `COM2` Gemini Bridge & Dreamware (`geminid.py`, `GEMINI92.EXE`)
+- **`geminid.py`**: Host-side TCP bridge on `127.0.0.1:1992` talking to DOSBox-X's emulated 16550 UART (`serial2=nullmodem server:127.0.0.1 port:1992 transparent:1`). Uses `COM2` (`0x2F8`, `IRQ3`) to stay completely clear of `COM1` mouse drivers.
+  - `PING` → health check (`PONG|...`)
+  - `ASK|<prompt>` → live Gemini response over serial
+  - `DREAM|<spec>` → generates pure 16-bit Microsoft C 6.0 Win16 code, compiles `C:\WINDOWS\DREAM.EXE` headlessly with `CL.EXE`/`LINK.EXE`/`RC.EXE`, and replies `BUILT|C:\WINDOWS\DREAM.EXE|<bytes>` (with automatic 1-shot retry on compile error)
+  - `NOTE|<text>` → responds to text straight from Notepad
+  - `THEME|<vibe>` → returns 5 hex colors for custom themes
+- **`GEMINI92.EXE`**: Uses genuine 1992 `COMM.DRV` (`OpenComm`/`BuildCommDCB`/`SetCommState`/`ReadComm`/`WriteComm` with `#define USECOMM`), non-blocking `WM_TIMER` polling, Clipboard copy, and automatic `WinExec` launch of newly compiled `DREAM.EXE`. Supports `C:\WINDOWS\GEMCMD.TXT` and `ASK:`/`DREAM:` command-line args.
 
-- **Boot & Kernels**: `WIN.COM`, `DOSX.EXE`, `KRNL286.EXE`, `KRNL386.EXE`, `GDI.EXE` (with full TrueType `t2_win.lib`), `USER.EXE`, `SYSTEM.DRV`, `DSWAP.EXE`, `WSWAP.EXE`, `WINOLDAP.MOD`, `WINOA386.MOD`, `VGACOLOR.2GR`, `VGA.3GR`
-- **386 Enhanced Mode**: `WIN386.EXE` (`VMM.386` + all 28 core VxDs packed via `DEVLIB.EXE`: `INT13`, `WDCTRL`, `VMD`, `VNETBIOS`, `DOSNET`, `EBIOS`, `VDDVGA`, `VKD`, `VPICD`, `VTD`, `REBOOT`, `VDMAD`, `VSD`, `V86MMGR`, `PAGESWAP`, `DOSMGR`, `VMPOLL`, `WSHELL`, `BLOCKDEV`, `PAGEFILE`, `VFD`, `PARITY`, `BIOSXLAT`, `VCD`, `VMCPD`, `COMBUFF`, `CDPSCSI`, `QEMMFIX`), plus `PIFEDIT.EXE` and `CPWIN386.CPL`
-- **DLLs & Libraries**: `SHELL.DLL`, `COMMDLG.DLL`, `VER.DLL`, `LZEXPAND.DLL`, `TOOLHELP.DLL`, `OLECLI.DLL`, `OLESVR.DLL`, `RECORDER.DLL`, plus matching import libraries
-- **Display & Hardware Drivers**: `VGA.DRV`, `SUPERVGA.DRV` (800×600), `V7VGA.DRV` (256-color SVGA), `KEYBOARD.DRV`, `COMM.DRV`, `MSCMOUSE.DRV` (`MOUSE.DRV`), plus Sound Blaster / AdLib / MCI multimedia drivers (`MMSOUND.DRV`, `MMSYSTEM.DLL`, `SNDBLST2.DRV`, `MSADLIB.DRV`, `MCIWAVE.DRV`, `MCISEQ.DRV`, `TIMER.DRV`, `MIDIMAP.DRV`, `MPU401.DRV`, `SPEAKER.DRV`)
-- **Shell & Screen Savers**: `PROGMAN.EXE`, `WINFILE.EXE`, `CONTROL.EXE`, `MAIN.CPL`, `TASKMAN.EXE`, `PRINTMAN.EXE`, `SSSTARS.SCR`, `SSMYST.SCR`, `SSMARQUE.SCR`, `SSFLYWIN.SCR`, `SCRNSAVE.SCR`
-- **Fonts & Media**: 8 VGA `.FON` raster fonts, 5 DOS-box `*WOA.FON` + `DOSAPP.FON`, 14 `.TTF` TrueType fonts + `.FOT` files, 30 `.BMP` wallpapers, `.WAV` & `CANYON.MID`
-- **Classic Applications**: `CALC.EXE`, `CALENDAR.EXE`, `CARDFILE.EXE`, `CHARMAP.EXE`, `CLIPBRD.EXE`, `CLOCK.EXE`, `DRWATSON.EXE`, `NOTEPAD.EXE`, `PACKAGER.EXE`, `PBRUSH.EXE`, `RECORDER.EXE`, `SOL.EXE`, `SYSEDIT.EXE`, `TERMINAL.EXE`, `WINMINE.EXE`, `WRITE.EXE`
+### 2. Alternate-Timeline Desktop & Media (`lab1992/`)
+- **`TASKBAR.EXE`** — Windows 95-style bottom bar (`WS_EX_TOPMOST`) with a cascading **`Start`** popup menu, live `TOOLHELP.DLL` task buttons (click to focus/restore), free RAM counter, `COM` link LED, and uptime clock.
+- **`THEME92.EXE`** — Instant `SetSysColors` / `WM_SYSCOLORCHANGE` switcher (`Win 3.1 Classic`, `Win95 Teal`, `Hot Dog Stand 2`, `Dracula 1992`, `Amber VT220`, `Matrix Phosphor`, `Blueprint`).
+- **`RAY92.EXE`** — Fixed-point 16-bit C 6.0 Wolfenstein-style 3D DDA raycaster with colored corridor shading, live top-right minimap, and `WASD`/Arrow controls.
+- **`FM92.EXE`** — Direct Yamaha OPL3 (`0x388`/`0x389`) FM hardware synthesizer with a clickable 12-note keyboard and demo arpeggio.
+- **`SSMATRIX.SCR` & `SSLIFE.SCR`** — Fullscreen Windows 3.1 screen savers (`DESCRIPTION 'SCRNSAVE : ...'`): falling green Matrix rain and Conway's Game of Life.
+- **`dream.c`** — Live sample app generated by Gemini over `COM2` (`Rainbow Circles & Starfield`), compiled cleanly on try #1 into a `7,744 B` Win16 `.EXE`.
 
----
+### 3. Original 1992 Source Modifications
+Direct edits compiled back into genuine March 1992 Windows 3.1 binaries:
 
-## Original 1992 Source Modifications
-
-Direct C/RC edits compiled back into the genuine Windows 3.1 binaries:
-
-| File | Modification |
+| File | Change |
 |---|---|
+| `win31/apps/notepad/` (`NOTEPAD.C`, `NOTEPAD.H`, `messages/usa/NOTEPAD.RC`) | Added top-level **`&Gemini`** menu (`Ask Gemini (COM1) [F6]`, `Dream App From Note`, `Word/Line Stats`) launching `GEMINI92.EXE` directly from Microsoft Notepad |
 | `win31/core/shell/progman/PMCOMMAN.C` | Custom `ShellAbout` banner: `"Windows 3.1 RTM Source Lab (1992+ Build)"` |
-| `win31/apps/clock/CLOCK.C` | Live free memory readout `[XXXXK free]` in the Clock title bar (`GetFreeSpace(0) >> 10`) |
-| `win31/apps/calc/SCIMENU.C` | Updated About dialog text: `"Enhanced 1992 Source Lab Build"` |
+| `win31/apps/clock/CLOCK.C` | Live free-memory readout `[XXXXK free]` in Clock's title bar |
+| `win31/apps/calc/SCIMENU.C` | Updated About credit: `"Enhanced 1992 Source Lab Build"` |
 | `win31/apps/games/winmine/STRINGS.INC` | Updated Minesweeper credit line with `(1992 Source Lab)` |
 
+### 4. Earlier `1992+ Lab` Win16 Suite & Custom Ring-0 VxD
+- **`LABVXD.386`** (`lab1992/labvxd/`): Custom 32-bit Ring-0 VxD (Device ID `0x7A19`) tracking `Create_VM`/`Destroy_VM` and exposing a `PM_API` (`INT 2Fh`, `AX=1684h`, `BX=7A19h`) backed by `VMMcall Get_System_Time`.
+- **12 Win16 C 6.0 Apps**: `CUBE3D.EXE` (Z-buffered bottom-up DIB 3D cube), `PLASMA.EXE` (palette-cycling plasma), `SPYPRO.EXE` (`TOOLHELP` heap/task profiler + `LABVXD` call stub), `TIMETRVL.EXE` (`WH_JOURNALRECORD`/`PLAYBACK` + `.TRP` save/load), `NEINSPEC.EXE` (Win16 `NE` header & hex viewer), `WASM16.EXE` (minimal WebAssembly MVP interpreter loading `DEMO.WASM`), `ICONED.EXE` (16×16 `BMP`/`ICO` editor), `ASM16.EXE` (16-bit stepper + runnable DOS `.COM` emitter), `CRTSHADE.EXE` (phosphor/scanline/Floyd-Steinberg demo), `PLAY92.EXE` (SB16 WAV + OPL3 `CANYON.MID` player), `GPFTEST.EXE` (`TOOLHELP` `NotifyRegister` / Dr. Watson tester), `FONTDUAL.EXE` (TrueType vs. `.FON` comparison).
+
 ---
 
-## Custom Add-Ons (`lab1992/`)
+## Display Drivers & Known Limits
 
-### Ring-0 Virtual Device Driver (`lab1992/labvxd/`)
-
-- **`LABVXD.386`** — Custom 32-bit Ring-0 VxD (Device ID `0x7A19`) built with `MASM5` + `LINK386` + `ADDHDR`.
-  - Dispatches `Device_Init`, `Create_VM`, `Destroy_VM`, and calls `VMMcall Get_System_Time` (`DYNALINK` `INT 20h` service).
-  - Exposes a real Protected-Mode API (`INT 2Fh`, `AX=1684h`, `BX=7A19h`) queried by `SPYPRO.EXE` to display live VMM uptime (ms), active/created VM counts, and API hit count.
-
-### 12 Custom Win16 C 6.0 Applications (`lab1992/*.c`)
-
-| Executable | Description |
+| Driver / Mode | Status |
 |---|---|
-| `CUBE3D.EXE` | Software integer Z-buffered rotating 3D cube (`StretchDIBits`) |
-| `PLASMA.EXE` | 256-color VGA palette-cycling plasma demo |
-| `SPYPRO.EXE` | Live `TOOLHELP.DLL` task/heap profiler + Ring-0 `LABVXD.386` telemetry (via `callvxd.asm`) |
-| `TIMETRVL.EXE` | Real `WH_JOURNALRECORD` / `WH_JOURNALPLAYBACK` recorder, replay timeline bar, and `TIMETRVL.TRP` save/load |
-| `NEINSPEC.EXE` | Live Win16 `NE` header & hex inspector on `C:\WINDOWS\*.EXE` |
-| `WASM16.EXE` | Minimal WebAssembly MVP stack-machine interpreter loading `C:\WINDOWS\DEMO.WASM` |
-| `ICONED.EXE` | 16×16 pixel editor writing valid Windows 3.x `CUSTOM.BMP` and `CUSTOM.ICO` |
-| `ASM16.EXE` | Mini 16-bit x86 assembler, live stepper, and runnable DOS `.COM` emitter (`C:\TMP\HELLO92.COM`) |
-| `CRTSHADE.EXE` | P31 green phosphor, VT220 amber, Trinitron RGB scanlines, and Floyd-Steinberg 16-color dither |
-| `PLAY92.EXE` | Multimedia player (`mmsystem.h`) for `TADA/CHIMES/CHORD/DING.WAV` and OPL3 `CANYON.MID` |
-| `GPFTEST.EXE` | `TOOLHELP` `NotifyRegister` monitor & controlled Div/0 / GPF tester for `DRWATSON.EXE` |
-| `FONTDUAL.EXE` | Side-by-side TrueType (`.TTF`) vs. 1992 raster bitmap (`.FON`) renderer |
+| `SUPERVGA.DRV` (`800×600`, 16-color) | **Default**, verified live with screenshots and `./VERIFY.SH` |
+| `VGA.DRV` (`640×480`, 16-color) | Verified live (`BOOTLOG.TXT`) |
+| `V7VGA.DRV` (Video7 256-color) | Compiles cleanly (`97 KB`) and passes `BOOTLOG.TXT`; garbles in DOSBox-X `svga_s3` because `INT 10h AH=6F05` isn't emulated |
+| `WIN386.EXE` (`WIN /3 /N /B`) | `WIN386.EXE` (`532 KB`), `VMM.386`, 28 core VxDs, `WINOA386.MOD`, `VGA.3GR`, `PIFEDIT.EXE`, `CPWIN386.CPL`, and `LABVXD.386` all compile cleanly and reach the `PAGEFILE` VxD callout before DOSBox-X hits `#UD` (`INT 6`) on `core=normal` / stalls on `core=dynamic` |
+| Parallels Desktop 27.1.0 (`arm64`) | Even with `-d win-311`, Parallels forces `efi-arm64` / `type=arm` (`MonitorArm`) on Apple Silicon—use DOSBox-X for genuine x86 Win16 execution |
 
 ---
 
-## Build Harness Shims
-
-- `win31/dev/tools/BLDOUT.BAT` — SLM-free replacement (`if exist %1 del %1`)
-- `win31/core/gdi/truetype/src/CTT.BAT` & `T2.RSP` — avoids DOS's 128-character command-line limit when archiving `t2_win.lib`
-- `dosbox-build.conf` — headless DOSBox-X build environment (`core=dynamic`, `memsize=64`, `XMSMAKE`)
-- `dosbox-run.conf` — Standard Mode boot config (`WIN /S /N /B`)
-
----
-
-## Rebuilding Custom Add-Ons
+## Verification
 
 ```bash
-# Recompile all lab1992 Win16 apps inside DOSBox-X using dosbox-build.conf
-cd lab1992
-# Run BUILDLAB.BAT from C:\LAB1992 inside DOSBox-X (copies .EXE outputs into \WIN31\BUILD\NODEBUG\)
+./VERIFY.SH
 ```
 
-*Note: This workspace clones the original archive into `win31-1992/win31/` and never modifies `win31/extracted/`.*
+Checks every compiled OS/app/lab binary in `windows/` and `windows/SYSTEM/` and runs a headless Standard Mode `800×600` boot verifying `LoadSuccess = DISPLAY.drv`, `LoadSuccess = progman.exe`, and `INITDONE=TSRQuery`.
+
+*Note: This repository commits our authored build shims, modified 1992 source files, `lab1992/` suite, `geminid.py`, docs, and screenshots—keeping copyrighted/vendor unedited binaries and build artifacts out of git history.*
