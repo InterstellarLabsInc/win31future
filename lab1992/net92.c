@@ -83,7 +83,7 @@
 
 #define PKT_MAX        1536
 #define TCP_MSS        1200
-#define TCP_RCV_WIN    2920
+#define TCP_RCV_WIN    4096
 #define HTTP_HDR_CAP   1024
 
 /* Default DOSBox-X libslirp static guest network configuration */
@@ -92,9 +92,12 @@ static const unsigned char g_netmask[4]  = { 255, 255, 255, 0 };
 static const unsigned char g_gw_ip[4]    = { 10, 0, 2, 2 };
 static const unsigned char g_dns_ip[4]   = { 10, 0, 2, 3 };
 
-/* Compact static DGROUP (~3.9 KB total) */
+/* Compact static DGROUP (~5.5 KB total) */
 static unsigned char g_rx[PKT_MAX];
 static unsigned char g_tx[PKT_MAX];
+static unsigned char g_tcp_rx[PKT_MAX];
+static unsigned int g_tcp_rx_off = 0;
+static unsigned int g_tcp_rx_len = 0;
 static char g_hdr[HTTP_HDR_CAP];
 static unsigned char g_mac[6];
 static unsigned char g_arp_ip[4];
@@ -108,6 +111,7 @@ static unsigned int g_icmp_seq = 1;
 static unsigned int g_dns_id = 0x1992;
 static unsigned int g_src_port = 0;
 static int g_word_mode = 1;
+static unsigned int g_ovw_count = 0;
 
 static void set_err(const char *msg)
 {
@@ -381,8 +385,15 @@ static int ne_send_frame(const unsigned char *frame, unsigned int len)
 
 static void ne_recover_overflow(void)
 {
+    unsigned long start;
+
+    g_ovw_count++;
     outp(NE_CMD, CR_PAGE0 | CR_RD_ABORT | CR_STP);
-    io_delay(20);
+    start = GetTickCount();
+    while (((inp(NE_ISR) & 0x80) == 0) &&
+           ((unsigned long)(GetTickCount() - start) < 20UL)) {
+        io_delay(4);
+    }
     outp(NE_RBCR0, 0);
     outp(NE_RBCR1, 0);
     outp(NE_TCR, 0x02);
@@ -392,6 +403,7 @@ static void ne_recover_overflow(void)
     outp(NE_CURR, g_next_pkt);
     outp(NE_CMD, CR_PAGE0 | CR_RD_ABORT | CR_STA);
     outp(NE_ISR, 0xFF);
+    outp(NE_RCR, 0x04);
     outp(NE_TCR, 0x00);
 }
 
@@ -1113,6 +1125,9 @@ static int tcp_poll_seg(const unsigned char dst_ip[4],
     if (rd16(g_rx + 12) != ETH_TYPE_IP || len < 54) {
         return 0;
     }
+    if ((g_rx[14] & 0xF0) != 0x40 || (rd16(g_rx + 20) & 0x3FFFU) != 0) {
+        return 0;
+    }
     if (g_rx[23] != IP_PROTO_TCP) {
         return 0;
     }
@@ -1549,4 +1564,526 @@ int net92_http_req(const char *method,
     if (out_status) *out_status = status;
     set_err("OK");
     return body_len;
+}
+
+/* Streaming TCP single-connection receive stash helpers */
+static void tcp_stash_clear(void)
+{
+    g_tcp_rx_off = 0;
+    g_tcp_rx_len = 0;
+}
+
+static unsigned int tcp_stash_append(const unsigned char *data, unsigned int len)
+{
+    unsigned int i;
+
+    if (!data || len == 0) {
+        return 0;
+    }
+    if (g_tcp_rx_len == 0) {
+        g_tcp_rx_off = 0;
+    } else if (g_tcp_rx_off > 0 && g_tcp_rx_off + g_tcp_rx_len + len > PKT_MAX) {
+        for (i = 0; i < g_tcp_rx_len; i++) {
+            g_tcp_rx[i] = g_tcp_rx[g_tcp_rx_off + i];
+        }
+        g_tcp_rx_off = 0;
+    }
+    if (g_tcp_rx_len + len > PKT_MAX) {
+        return 0;
+    }
+    memcpy(g_tcp_rx + g_tcp_rx_off + g_tcp_rx_len, data, len);
+    g_tcp_rx_len += len;
+    return len;
+}
+
+static unsigned int tcp_stash_take(unsigned char *buf, unsigned int max_len)
+{
+    unsigned int n;
+
+    if (!buf || g_tcp_rx_len == 0 || max_len == 0) {
+        return 0;
+    }
+    n = g_tcp_rx_len;
+    if (n > max_len) {
+        n = max_len;
+    }
+    memcpy(buf, g_tcp_rx + g_tcp_rx_off, n);
+    g_tcp_rx_off += n;
+    g_tcp_rx_len -= n;
+    if (g_tcp_rx_len == 0) {
+        g_tcp_rx_off = 0;
+    }
+    return n;
+}
+
+int net92_tcp_connect(NET92_TCP *c, const unsigned char ip[4], unsigned int port, unsigned int timeout_ms)
+{
+    unsigned int src_port;
+    unsigned long iss;
+    unsigned long start_all;
+    unsigned long elapsed;
+    unsigned long remain;
+    unsigned long per_try;
+    unsigned long try_start;
+    unsigned long seg_seq;
+    unsigned long seg_ack;
+    unsigned char seg_flags;
+    const unsigned char *seg_data;
+    unsigned int seg_data_len;
+    int syn_try;
+
+    if (!c || !ip || port == 0) {
+        set_err("Invalid TCP connect parameters");
+        return NET92_ERR_PARAM;
+    }
+
+    memset(c, 0, sizeof(*c));
+    tcp_stash_clear();
+
+    if (timeout_ms == 0) {
+        timeout_ms = 5000U;
+    }
+    if (net92_init() != NET92_OK) {
+        return NET92_ERR_HW;
+    }
+    if (arp_resolve(ip, c->dst_mac) != NET92_OK) {
+        return NET92_ERR_ARP;
+    }
+
+    src_port = g_src_port++;
+    if (src_port < 49152U || src_port > 60000U) {
+        src_port = 49152U;
+        g_src_port = 49153U;
+    } else if (g_src_port > 60000U) {
+        g_src_port = 49152U;
+    }
+
+    ip_copy(c->dst_ip, ip);
+    c->src_port = src_port;
+    c->dst_port = port;
+
+    iss = ((unsigned long)GetTickCount() * 131UL) ^
+          ((unsigned long)src_port << 12) ^
+          ((unsigned long)g_ip_id << 8) ^
+          0x19920301UL;
+    c->snd_nxt = iss;
+    c->rcv_nxt = 0UL;
+
+    start_all = GetTickCount();
+    for (syn_try = 0; syn_try < 3; syn_try++) {
+        elapsed = (unsigned long)(GetTickCount() - start_all);
+        if (elapsed >= (unsigned long)timeout_ms) {
+            break;
+        }
+        remain = (unsigned long)timeout_ms - elapsed;
+        per_try = (unsigned long)timeout_ms / 3UL;
+        if (per_try < 1000UL) per_try = 1000UL;
+        if (per_try > 2000UL) per_try = 2000UL;
+        if (per_try > remain) per_try = remain;
+
+        if (tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                         iss, 0UL, TCP_SYN, NULL, 0) != NET92_OK) {
+            return NET92_ERR_HW;
+        }
+
+        try_start = GetTickCount();
+        while ((unsigned long)(GetTickCount() - try_start) < per_try) {
+            if (!tcp_poll_seg(c->dst_ip, c->src_port, c->dst_port,
+                              &seg_seq, &seg_ack, &seg_flags,
+                              &seg_data, &seg_data_len)) {
+                continue;
+            }
+            if (seg_flags & TCP_RST) {
+                if (!(seg_flags & TCP_ACK) || seg_ack == iss + 1UL) {
+                    set_err("Connection refused (TCP RST)");
+                    return NET92_ERR_CONN;
+                }
+                continue;
+            }
+            if ((seg_flags & (TCP_SYN | TCP_ACK)) == (TCP_SYN | TCP_ACK) &&
+                seg_ack == iss + 1UL) {
+                c->snd_nxt = iss + 1UL;
+                c->rcv_nxt = seg_seq + 1UL;
+                c->open = 1;
+                c->peer_fin = 0;
+                (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                                   c->snd_nxt, c->rcv_nxt, TCP_ACK, NULL, 0);
+                set_err("OK");
+                return NET92_OK;
+            }
+        }
+    }
+
+    set_err("TCP connect timed out");
+    return NET92_ERR_TIMEOUT;
+}
+
+int net92_tcp_send(NET92_TCP *c, const unsigned char *data, unsigned int len)
+{
+    unsigned int to_send;
+    unsigned int offset;
+    unsigned int chunk;
+    unsigned int ovw_seen;
+    unsigned int avail;
+    unsigned long trim;
+    unsigned long target_ack;
+    unsigned long seg_seq;
+    unsigned long seg_ack;
+    unsigned long sent_at;
+    long ack_delta;
+    unsigned char seg_flags;
+    const unsigned char *seg_data;
+    unsigned int seg_data_len;
+    int retries;
+    int need_ack;
+
+    if (!c || (!data && len > 0)) {
+        set_err("Invalid TCP send parameters");
+        return NET92_ERR_PARAM;
+    }
+    if (!c->open) {
+        set_err("TCP connection not open");
+        return NET92_ERR_CONN;
+    }
+    if (len == 0) {
+        set_err("OK");
+        return 0;
+    }
+
+    to_send = (len > 32767U) ? 32767U : len;
+    offset = 0;
+    ovw_seen = g_ovw_count;
+
+    while (offset < to_send) {
+        chunk = to_send - offset;
+        if (chunk > TCP_MSS) {
+            chunk = TCP_MSS;
+        }
+        target_ack = c->snd_nxt + (unsigned long)chunk;
+
+        for (retries = 0; retries < 4; retries++) {
+            if (tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                             c->snd_nxt, c->rcv_nxt,
+                             (unsigned char)(TCP_ACK | TCP_PSH),
+                             data + offset, chunk) != NET92_OK) {
+                return NET92_ERR_HW;
+            }
+            sent_at = GetTickCount();
+            while ((unsigned long)(GetTickCount() - sent_at) < 2000UL) {
+                if (g_ovw_count != ovw_seen) {
+                    ovw_seen = g_ovw_count;
+                    (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                                       target_ack, c->rcv_nxt, TCP_ACK, NULL, 0);
+                }
+                if (!tcp_poll_seg(c->dst_ip, c->src_port, c->dst_port,
+                                  &seg_seq, &seg_ack, &seg_flags,
+                                  &seg_data, &seg_data_len)) {
+                    continue;
+                }
+                if (seg_flags & TCP_RST) {
+                    c->open = 0;
+                    set_err("Connection reset during send");
+                    return NET92_ERR_CONN;
+                }
+
+                need_ack = 0;
+                if (seg_data_len > 0) {
+                    if ((long)(seg_seq - c->rcv_nxt) > 0L) {
+                        need_ack = 1;
+                    } else {
+                        trim = (unsigned long)(c->rcv_nxt - seg_seq);
+                        if (trim < (unsigned long)seg_data_len) {
+                            avail = seg_data_len - (unsigned int)trim;
+                            if (tcp_stash_append(seg_data + (unsigned int)trim, avail) == avail) {
+                                c->rcv_nxt += (unsigned long)avail;
+                                need_ack = 1;
+                            }
+                        } else {
+                            need_ack = 1;
+                        }
+                    }
+                }
+                if ((seg_flags & TCP_FIN) && !c->peer_fin) {
+                    if (seg_seq + (unsigned long)seg_data_len == c->rcv_nxt) {
+                        c->peer_fin = 1;
+                        c->rcv_nxt += 1UL;
+                        need_ack = 1;
+                    } else if ((long)(seg_seq - c->rcv_nxt) > 0L) {
+                        need_ack = 1;
+                    }
+                }
+                if ((seg_flags & (TCP_SYN | TCP_ACK)) == (TCP_SYN | TCP_ACK) &&
+                    seg_seq + 1UL == c->rcv_nxt) {
+                    need_ack = 1;
+                }
+                if (need_ack) {
+                    (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                                       target_ack, c->rcv_nxt, TCP_ACK, NULL, 0);
+                }
+
+                if (seg_flags & TCP_ACK) {
+                    ack_delta = (long)(seg_ack - c->snd_nxt);
+                    if (ack_delta > 0L && (unsigned long)ack_delta <= (unsigned long)chunk) {
+                        c->snd_nxt = seg_ack;
+                        offset += (unsigned int)ack_delta;
+                        goto next_tcp_chunk;
+                    }
+                }
+            }
+        }
+        set_err("TCP send ACK timed out");
+        return NET92_ERR_TIMEOUT;
+next_tcp_chunk:
+        ;
+    }
+
+    set_err("OK");
+    return (int)to_send;
+}
+
+int net92_tcp_recv(NET92_TCP *c, unsigned char *buf, unsigned int max_len, unsigned int timeout_ms)
+{
+    unsigned int cap;
+    unsigned int n;
+    unsigned int avail;
+    unsigned int accept_len;
+    unsigned int copy_len;
+    unsigned int leftover;
+    unsigned int ovw_seen;
+    unsigned long trim;
+    unsigned long start;
+    unsigned long seg_seq;
+    unsigned long seg_ack;
+    unsigned char seg_flags;
+    const unsigned char *seg_data;
+    unsigned int seg_data_len;
+
+    if (!c || !buf || max_len == 0) {
+        set_err("Invalid TCP recv parameters");
+        return NET92_ERR_PARAM;
+    }
+
+    cap = (max_len > 32767U) ? 32767U : max_len;
+
+    /* Always drain stashed bytes first (even if peer FIN has already arrived). */
+    if (g_tcp_rx_len > 0) {
+        n = tcp_stash_take(buf, cap);
+        set_err("OK");
+        return (int)n;
+    }
+
+    if (c->peer_fin) {
+        set_err("OK");
+        return 0;
+    }
+    if (!c->open) {
+        set_err("TCP connection closed");
+        return NET92_ERR_CONN;
+    }
+
+    start = GetTickCount();
+    ovw_seen = g_ovw_count;
+
+    do {
+        if (g_ovw_count != ovw_seen) {
+            ovw_seen = g_ovw_count;
+            (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                               c->snd_nxt, c->rcv_nxt, TCP_ACK, NULL, 0);
+        }
+
+        if (!tcp_poll_seg(c->dst_ip, c->src_port, c->dst_port,
+                          &seg_seq, &seg_ack, &seg_flags,
+                          &seg_data, &seg_data_len)) {
+            continue;
+        }
+
+        if (seg_flags & TCP_RST) {
+            c->open = 0;
+            set_err("Connection reset by peer");
+            return NET92_ERR_CONN;
+        }
+
+        if (seg_data_len > 0) {
+            if ((long)(seg_seq - c->rcv_nxt) > 0L) {
+                /* Out-of-order: re-ACK expected rcv_nxt to prompt retransmit */
+                (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                                   c->snd_nxt, c->rcv_nxt, TCP_ACK, NULL, 0);
+                continue;
+            }
+            trim = (unsigned long)(c->rcv_nxt - seg_seq);
+            if (trim < (unsigned long)seg_data_len) {
+                seg_data += (unsigned int)trim;
+                avail = seg_data_len - (unsigned int)trim;
+                accept_len = avail;
+                if (accept_len > cap + PKT_MAX) {
+                    accept_len = cap + PKT_MAX;
+                }
+                copy_len = (accept_len > cap) ? cap : accept_len;
+                memcpy(buf, seg_data, copy_len);
+                leftover = accept_len - copy_len;
+                if (leftover > 0) {
+                    (void)tcp_stash_append(seg_data + copy_len, leftover);
+                }
+                c->rcv_nxt += (unsigned long)accept_len;
+                if ((seg_flags & TCP_FIN) && accept_len == avail &&
+                    seg_seq + (unsigned long)seg_data_len == c->rcv_nxt) {
+                    c->peer_fin = 1;
+                    c->rcv_nxt += 1UL;
+                }
+                (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                                   c->snd_nxt, c->rcv_nxt, TCP_ACK, NULL, 0);
+                set_err("OK");
+                return (int)copy_len;
+            }
+            /* Duplicate segment: fall through if it also carries an unacked FIN */
+            if (!(seg_flags & TCP_FIN) || c->peer_fin ||
+                seg_seq + (unsigned long)seg_data_len != c->rcv_nxt) {
+                (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                                   c->snd_nxt, c->rcv_nxt, TCP_ACK, NULL, 0);
+                continue;
+            }
+        }
+
+        if (seg_flags & TCP_FIN) {
+            if (seg_seq + (unsigned long)seg_data_len == c->rcv_nxt) {
+                if (!c->peer_fin) {
+                    c->peer_fin = 1;
+                    c->rcv_nxt += 1UL;
+                }
+                (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                                   c->snd_nxt, c->rcv_nxt, TCP_ACK, NULL, 0);
+                set_err("OK");
+                return 0;
+            }
+            /* Out-of-order or old duplicate FIN: re-ACK expected rcv_nxt */
+            (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                               c->snd_nxt, c->rcv_nxt, TCP_ACK, NULL, 0);
+            continue;
+        }
+
+        if ((seg_flags & (TCP_SYN | TCP_ACK)) == (TCP_SYN | TCP_ACK) &&
+            seg_seq + 1UL == c->rcv_nxt) {
+            (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                               c->snd_nxt, c->rcv_nxt, TCP_ACK, NULL, 0);
+        }
+    } while ((unsigned long)(GetTickCount() - start) < (unsigned long)timeout_ms);
+
+    set_err("TCP recv timed out");
+    return NET92_ERR_TIMEOUT;
+}
+
+int net92_tcp_recv_exact(NET92_TCP *c, unsigned char *buf, unsigned int len, unsigned int timeout_ms)
+{
+    unsigned int got;
+    unsigned long start;
+    unsigned long elapsed;
+    unsigned long remain;
+    int n;
+
+    if (!c || (!buf && len > 0) || len > 32767U) {
+        set_err("Invalid TCP recv_exact parameters");
+        return NET92_ERR_PARAM;
+    }
+    if (len == 0) {
+        set_err("OK");
+        return 0;
+    }
+
+    got = 0;
+    start = GetTickCount();
+    while (got < len) {
+        elapsed = (unsigned long)(GetTickCount() - start);
+        if (got > 0 && g_tcp_rx_len == 0 && elapsed >= (unsigned long)timeout_ms) {
+            set_err("TCP recv_exact timed out");
+            return NET92_ERR_TIMEOUT;
+        }
+        remain = (elapsed < (unsigned long)timeout_ms)
+                 ? ((unsigned long)timeout_ms - elapsed)
+                 : 0UL;
+        if (remain > 60000UL) {
+            remain = 60000UL;
+        }
+        n = net92_tcp_recv(c, buf + got, len - got, (unsigned int)remain);
+        if (n < 0) {
+            return n;
+        }
+        if (n == 0) {
+            if (got == 0) {
+                return 0;
+            }
+            set_err("Unexpected EOF during TCP recv_exact");
+            return NET92_ERR_CONN;
+        }
+        got += (unsigned int)n;
+    }
+
+    set_err("OK");
+    return (int)got;
+}
+
+void net92_tcp_close(NET92_TCP *c)
+{
+    unsigned long start;
+    unsigned long seg_seq;
+    unsigned long seg_ack;
+    unsigned long end_seq;
+    unsigned char seg_flags;
+    const unsigned char *seg_data;
+    unsigned int seg_data_len;
+    int got_ack;
+
+    if (!c) {
+        return;
+    }
+    tcp_stash_clear();
+    if (!c->open) {
+        c->peer_fin = 0;
+        return;
+    }
+
+    (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                       c->snd_nxt, c->rcv_nxt,
+                       (unsigned char)(TCP_FIN | TCP_ACK), NULL, 0);
+    c->snd_nxt += 1UL;
+
+    got_ack = 0;
+    start = GetTickCount();
+    while ((unsigned long)(GetTickCount() - start) < 350UL) {
+        if (!tcp_poll_seg(c->dst_ip, c->src_port, c->dst_port,
+                          &seg_seq, &seg_ack, &seg_flags,
+                          &seg_data, &seg_data_len)) {
+            continue;
+        }
+        if (seg_flags & TCP_RST) {
+            break;
+        }
+        if ((seg_flags & TCP_ACK) && (long)(seg_ack - c->snd_nxt) >= 0L) {
+            got_ack = 1;
+        }
+        if (seg_data_len > 0) {
+            end_seq = seg_seq + (unsigned long)seg_data_len;
+            if ((long)(end_seq - c->rcv_nxt) > 0L) {
+                c->rcv_nxt = end_seq;
+            }
+            if (!(seg_flags & TCP_FIN)) {
+                (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                                   c->snd_nxt, c->rcv_nxt, TCP_ACK, NULL, 0);
+            }
+        }
+        if (seg_flags & TCP_FIN) {
+            end_seq = seg_seq + (unsigned long)seg_data_len;
+            if (end_seq == c->rcv_nxt && !c->peer_fin) {
+                c->peer_fin = 1;
+                c->rcv_nxt += 1UL;
+            }
+            (void)tcp_send_seg(c->dst_mac, c->dst_ip, c->src_port, c->dst_port,
+                               c->snd_nxt, c->rcv_nxt, TCP_ACK, NULL, 0);
+        }
+        if (got_ack && c->peer_fin) {
+            break;
+        }
+    }
+
+    c->open = 0;
+    c->peer_fin = 0;
 }

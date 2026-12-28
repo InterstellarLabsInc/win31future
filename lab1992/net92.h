@@ -60,4 +60,36 @@ int net92_parse_ip(const char *text, unsigned char out_ip[4]);
 int net92_get_mac(unsigned char out_mac[6]);
 int net92_get_local_ip(unsigned char out_ip[4]);
 
+/* Raw streaming TCP connection state (single active receive stash). */
+typedef struct {
+    unsigned char dst_mac[6];
+    unsigned char dst_ip[4];
+    unsigned int  src_port;
+    unsigned int  dst_port;
+    unsigned long snd_nxt;
+    unsigned long rcv_nxt;
+    int           open;
+    int           peer_fin;
+} NET92_TCP;
+
+/* Open a raw TCP connection to ip:port. Returns NET92_OK or negative NET92_ERR_*. */
+int net92_tcp_connect(NET92_TCP *c, const unsigned char ip[4], unsigned int port, unsigned int timeout_ms);
+
+/* Send up to len bytes (clamped to 32767 for 16-bit int).
+ * Returns bytes sent (>= 0) on success, or negative NET92_ERR_*. */
+int net92_tcp_send(NET92_TCP *c, const unsigned char *data, unsigned int len);
+
+/* Receive up to max_len bytes (drains internal stash before polling NIC).
+ * Returns >0 bytes copied, 0 on clean peer FIN/EOF (after stash is drained),
+ * or negative NET92_ERR_* on timeout/reset/hw error. */
+int net92_tcp_recv(NET92_TCP *c, unsigned char *buf, unsigned int max_len, unsigned int timeout_ms);
+
+/* Receive exactly len bytes (clamped error if len > 32767).
+ * Returns len on success, 0 on clean EOF before any byte is read,
+ * NET92_ERR_CONN on mid-read EOF/reset, or NET92_ERR_TIMEOUT on timeout. */
+int net92_tcp_recv_exact(NET92_TCP *c, unsigned char *buf, unsigned int len, unsigned int timeout_ms);
+
+/* Gracefully close TCP connection (sends FIN|ACK, clears receive stash). */
+void net92_tcp_close(NET92_TCP *c);
+
 #endif
