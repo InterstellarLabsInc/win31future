@@ -1,53 +1,60 @@
 # Windows 3.1 Future Edition (`win31future`)
 
-A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)** source tree compiled with the original 1992 Microsoft 16-bit/32-bit toolchain (`CL.EXE` C 6.0, `MASM` 5.10A/5.10B, `LINK` 5.20, `LINK4` 5.01.17, `LINK386`, `RC` 3.10, `XMSMAKE`, `DEVLIB`) inside **DOSBox-X**—reimagined as **Windows 3.1 Future Edition** with:
+A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)** source tree compiled with the original 1992 Microsoft 16-bit/32-bit toolchain (`CL.EXE` C 6.0, `MASM` 5.10A/5.10B, `LINK` 5.20, `LINK4` 5.01.17, `LINK386`, `RC` 3.10, `IMPLIB` 1.10, `XMSMAKE`, `DEVLIB`) inside **DOSBox-X**—reimagined as **Windows 3.1 Future Edition** with:
 
-- A **custom `Windows 3.1 Future Edition` boot splash** (`WIN.COM`, `40,604 B`, `560×400` strict `BI_RLE4`)
-- A **true `800×600×256` S3/VESA display driver** (`S3FUT.DRV`, `99,088 B`, 233+ unique RGB colors)
-- **Working 386 Enhanced Mode (`WIN /3 /N /B`)** with two custom Ring-0 VxDs (`LABVXD.386` + `PORTMON.386`) and `PORTVIEW.EXE`
-- A **clean-room 16-bit NE2000 ISA Ethernet + ARP + IPv4 + ICMP + UDP/DNS + streaming TCP + native RFC 8446 TLS 1.3 (`TLS_CHACHA20_POLY1305_SHA256`, X25519 + ChaCha20-Poly1305 + SHA-256/HKDF)** stack (`net92.c`, `c92hash.c`, `c92ec.c`, `tls92.c` — zero COM ports, zero IRQs, zero TLS proxies, zero third-party TCP/IP or crypto)
-- **Direct HTTPS websites in `WEB92.EXE`** (`www.google.com`, `www.microsoft.com/en-us/`, `chatgpt.com`, `example.com`) and **direct Google Gemini REST API calls in `GEMINI92.EXE`** (`https://generativelanguage.googleapis.com:443`) straight from 16-bit Windows 3.1
-- **40+ custom Win16 C 6.0 apps**, games, 3D engines, Yamaha OPL3 FM trackers, emulators, dev tools, a Control Panel `.CPL` applet, a Virtual Desktop taskbar, a Dreamware App Store, and Self-Healing Dr. Watson—neatly organized across **6 bottom-row Program Manager groups**
+- A **native 16-bit HTML5 DOM + CSS3/Flexbox rendering engine** (`html5_92.h/.c`, `css92.h/.c`, `TEST_CSS.HTM`) built inside `WEB92.EXE` — pure ANSI C89, far-memory `GlobalAlloc` pools (`<64 KB` each), `:root` `--var` custom properties, specificity + `!important`, equal-height flexbox rows, rounded cards, HTML5 tables, `<mark>`, `<blockquote>`, `display:none`, and exact 256-color palette synthesis
+- **Zero-trust X.509 v3 certificate-chain + TLS 1.3 `CertificateVerify` authentication** (`x509_92.h/.c`, `ed25519.h/.c`, `ROOTS92.RES`) — **`no-CA-verify` removed** in `WEB92.EXE`, `GEMINI92.EXE`, `WINUPD92.EXE`, `WINDEV92.EXE`, and `NEINSPEC.EXE` (real RSA-2048/4096 PKCS#1 v1.5 & RSASSA-PSS, ECDSA P-256/P-384, Ed25519, SAN/wildcard matching, and DOS RTC validity checks against bundled ISRG Root X1, GTS Root R1, and DigiCert Global Root G2)
+- **All 5 custom Ring-0 VxDs live in 386 Enhanced Mode (`WIN /3 /N /B`)**: `LABVXD.386` (`0x7A19`), `PORTMON.386` (`0x7A1A`), `SNAPVXD.386` (`0x7A1B`), `CLKVXD.386` (`0x7A1C`), and `JAILVXD.386` (`0x7A1D`) running cleanly inside repacked `WIN386.EXE` with `0` `INT 6` errors
+- **Custom `Windows 3.1 Future Edition` boot splash** (`WIN.COM`, `40,604 B`, `560×400` strict `BI_RLE4`) and **true `800×600×256` S3/VESA display driver** (`S3FUT.DRV`, `99,088 B`)
+- **Clean-room 16-bit NE2000 ISA Ethernet + ARP/IPv4/ICMP/UDP/DNS/TCP + RFC 8446 TLS 1.3** (`net92.c`, `c92hash.c`, `c92ec.c`, `tls92.c` — zero COM ports, zero IRQs, zero TLS proxies, zero third-party TCP/IP or crypto) plus `wss://` WebSockets (`ws92.c`)
+- **117 custom Win16 `.EXE` apps** (plus 22 stock Windows 3.1 apps), **4 custom `.SCR` screen savers**, **5 custom Ring-0 `.386` VxDs**, **1 reusable software 3D DLL (`GL92.DLL`)**, and **1 Control Panel applet (`FUTURECP.CPL`)** — spanning **76 Wave 3–5 capabilities** plus the original **50+ Wave 1–2 lab/3D/dev/AI apps**
 
 ---
 
 ## Screenshots
 
-### Live Native TLS 1.3 Web Browser (`WEB92.EXE` → `https://www.google.com/`)
-![WEB92 live HTTPS www.google.com over native TLS 1.3](docs/web92_google.png)
+### Native 16-bit HTML5 + CSS3 Engine (`WEB92.EXE` → `C:\LAB1992\TEST_CSS.HTM`)
+*Flexbox navbar, `:root` custom properties (`--var`), 3 equal-height rounded cards, yellow `<mark>`, `<code>`, `<blockquote>`, styled `<table>` with `colspan`, UTF-8 CP1252 entities (`©`, `café`), and `display:none` / `<script>` truly hidden — `DOM 126 | CSS 27 | Box 26`.*
+![WEB92 native HTML5 + CSS3 showcase](docs/web92_css_test.png)
 
-### Live Native TLS 1.3 Web Browser (`WEB92.EXE` → `https://www.microsoft.com/en-us/`)
-![WEB92 live HTTPS www.microsoft.com over native TLS 1.3](docs/web92_microsoft.png)
+### Live Native TLS 1.3 + X.509 (`WEB92.EXE` → `https://www.google.com/`)
+*Green padlock `TLS 1.3 X.509 OK | HTTP 200 | 90567 B | DOM 82 CSS 190` — live Google homepage over native 16-bit TLS 1.3 verified against GTS Root R1.*
+![WEB92 live HTTPS www.google.com with X.509 OK](docs/web92_google_x509.png)
 
-### Live Native TLS 1.3 Web Browser (`WEB92.EXE` → `https://chatgpt.com/`)
-![WEB92 live HTTPS chatgpt.com over native TLS 1.3](docs/web92_chatgpt.png)
+### Live Native TLS 1.3 + X.509 (`WEB92.EXE` → `https://www.microsoft.com/en-us/`)
+*Green padlock `TLS 1.3 X.509 OK | HTTP 200 | 196608 B+ | DOM 769 CSS 0` — live Microsoft homepage verified against DigiCert Global Root G2.*
+![WEB92 live HTTPS www.microsoft.com with X.509 OK](docs/web92_microsoft_x509.png)
 
-### Direct Native TLS 1.3 Gemini REST API (`GEMINI92.EXE` → `generativelanguage.googleapis.com:443`)
-![GEMINI92 direct TLS 1.3 Google Gemini REST API](docs/gemini92_tls13.png)
+### Live Native TLS 1.3 + X.509 (`WEB92.EXE` → `https://chatgpt.com/`)
+*Green padlock `TLS 1.3 X.509 OK | HTTP 200 | 196608 B+ | DOM 184 CSS 0` — live Cloudflare server-rendered shell verified against ISRG Root X1 (captured with `core=dynamic`).*
+![WEB92 live HTTPS chatgpt.com with X.509 OK](docs/web92_chatgpt_x509.png)
 
-### Custom Boot Splash (`WIN.COM`)
-![Windows 3.1 Future Edition Boot Splash](docs/future_boot_splash.png)
+### Direct TLS 1.3 + X.509 Gemini REST API (`GEMINI92.EXE` → `generativelanguage.googleapis.com:443`)
+*Dummy 45-char key injected via transient `0600` `tmp/GKEY.BAT` (deleted immediately): proves `TLS 1.3 X25519+ChaCha20 | X.509 OK | HTTP 400`, parsed JSON error, and zero key leaks.*
+![GEMINI92 direct TLS 1.3 X.509 OK](docs/gemini92_x509.png)
 
-### Clean Default Boot (`S3FUT.DRV` 800×600×256, 6 Bottom-Row Groups)
-![Clean Windows 3.1 Future Edition Boot](docs/clean_boot.png)
+### 3D Engines & Reed–Solomon QR (`DOOM256` + `KART92` + `QR92`)
+![DOOM256, KART92, and QR92 side-by-side](docs/showcase_3d_v2.png)
 
-### True 256-Color Rendering (`S3FUT.DRV` + `256COLOR.BMP`)
-![S3FUT.DRV 800x600x256](docs/s3fut_800x600_256.png)
+### 386 Enhanced Mode with All 5 Ring-0 VxDs (`VMVIEW92` + `RING0DBG`)
+*`VMVIEW92` shows live green badges for `SNAPVXD`, `CLKVXD`, `PORTMON`, and `JAILVXD` with the `CR3=001DD000` 256-cell page-table heatmap and live `INT 21h` counters; `RING0DBG` shows `Mode: ENHANCED`, `GDTR`/`IDTR`/`MSW(CR0.L)`, `CLKVXD #GP`, and live DPMI/TOOLHELP selector descriptors (`LABVXD.386` verified live via `SYSTEM.INI` + `PM_API` probe).*
+![All 5 Ring-0 VxDs live in WIN /3 /N /B](docs/showcase_5vxd.png)
 
-### 3D Engines & Demoscene (`DOOM92`, `VOXEL92`, `SCENE92` + Virtual Desktops)
-![3D & Demoscene Showcase](docs/showcase_3d.png)
+### Live TLS 1.3 Information Suite (`CHAIN92` + `DESK92` + `WIKI92`)
+![Live Bitcoin SPV, Open-Meteo/HN Dashboard, and Wikipedia reader](docs/showcase_live_suite.png)
 
-### Audio, Oscilloscope & Arcade (`SCOPE92`, `TRACK92`, `TETRIS92`, `CHIP8WIN`)
-![Audio & Arcade Showcase](docs/showcase_arc_audio.png)
+### Original Wave 1–2 Highlights
+| Boot Splash (`WIN.COM`) | Clean Default Boot (`S3FUT.DRV`) |
+|---|---|
+| ![Windows 3.1 Future Edition Boot Splash](docs/future_boot_splash.png) | ![Clean Windows 3.1 Future Edition Boot](docs/clean_boot.png) |
 
-### Dev Tools & Visual Dialog Builder (`VBDESIGN`, `WINDEV92`, `RESED92`, `EMU6502`)
-![Dev Tools Showcase](docs/showcase_dev.png)
+| True 256-Color (`S3FUT.DRV` + `256COLOR.BMP`) | Wave 1–2 3D & Virtual Desktops |
+|---|---|
+| ![S3FUT.DRV 800x600x256](docs/s3fut_800x600_256.png) | ![3D & Demoscene Showcase](docs/showcase_3d.png) |
 
-### NE2000 Internet Suite (`WEB92`, `PING92`, `STORE92`, `AUTOFIX`)
-![NE2000 Internet Suite](docs/showcase_internet.png)
-
-### 386 Enhanced Mode (`WIN386.EXE` + `PORTMON.386` + `LABVXD.386` + `TASKPRO`)
-![386 Enhanced Mode Showcase](docs/showcase_386_portmon.png)
+| Audio & Arcade (`SCOPE92`, `TRACK92`, `TETRIS92`, `CHIP8WIN`) | Dev Tools (`VBDESIGN`, `WINDEV92`, `RESED92`, `EMU6502`) |
+|---|---|
+| ![Audio & Arcade Showcase](docs/showcase_arc_audio.png) | ![Dev Tools Showcase](docs/showcase_dev.png) |
 
 ---
 
@@ -59,7 +66,7 @@ A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)**
 brew install dosbox-x
 # Optional: ./START.SH prompts for GEMINI_API_KEY (masked, memory-only):
 #   - passed to Windows 3.1 via a transient 0600 tmp/GKEY.BAT deleted before WIN starts
-#     and read in-memory by GEMINI92.EXE via GetDOSEnvironment() (never saved or logged)
+#     and read in-memory by GEMINI92/WEB92/WINDEV92/NEINSPEC/AI apps via GetDOSEnvironment()
 #   - also exported in memory to gemini_web.py for optional local C 6.0 STORE92/AUTOFIX builds
 ```
 
@@ -67,21 +74,21 @@ brew install dosbox-x
 
 ```bash
 ./START.SH            # Clean default boot (800x600x256 S3FUT.DRV + PS/2 mouse + NE2000 TLS 1.3)
-./START.SH --386      # 386 Enhanced Mode (WIN /3 /N /B + LABVXD.386 + PORTMON.386)
+./START.SH --386      # 386 Enhanced Mode (WIN /3 /N /B + all 5 Ring-0 VxDs, core=dynamic)
 ./START.SH --demo     # Live showcase suite (restores clean WIN.INI run= on exit)
 ./START.SH --offline  # Clean boot without starting local gemini_web.py C 6.0 build helper
 ```
 
 - **Mouse:** Click inside the DOSBox-X window to capture (`autolock=true`). Press **`Ctrl+F10`** or **middle-click** to release back to macOS.
-- All run configs (`dosbox-run.conf`, `dosbox-run-386.conf`, `dosbox-run-net.conf`) use portable relative paths (`mount c .`, `captures=logs/caps`).
+- All run configs (`dosbox-run.conf`, `dosbox-run-386.conf`, `dosbox-run-net.conf`) use portable relative paths (`mount c .`, `captures=logs/caps`) and remain untouched defaults. *Tip:* `dosbox-run-386.conf` already runs `core=dynamic cputype=pentium_mmx`; for Standard Mode browsing of slow Cloudflare edges like `https://chatgpt.com/`, `core=dynamic` prevents TCP idle timeouts during full X.509 RSA/ECDSA verification.
 - *Note:* Because this repository is public, `windows/` (compiled Windows 3.1 binaries) and the unedited `win31/` source tree remain `.gitignore`d—drop in your locally built `windows/` directory to boot.
 
 ### 3. Direct DOSBox-X Commands
 
 ```bash
-dosbox-x -conf dosbox-run.conf      # Standard Mode clean boot (direct HTTPS/TLS 1.3 works with no proxy!)
+dosbox-x -conf dosbox-run.conf      # Standard Mode clean boot (direct HTTPS/TLS 1.3 + X.509!)
 ./LAUNCH_DEMO.SH                    # Showcase suite + optional gemini_web.py (127.0.0.1:8080 <-> 10.0.2.2:8080)
-dosbox-x -conf dosbox-run-386.conf  # 386 Enhanced Mode
+dosbox-x -conf dosbox-run-386.conf  # 386 Enhanced Mode (all 5 Ring-0 VxDs, core=dynamic)
 ```
 
 ---
@@ -90,67 +97,187 @@ dosbox-x -conf dosbox-run-386.conf  # 386 Enhanced Mode
 
 | Area | Windows 3.1 (1992) | Windows 3.1 Future Edition |
 |---|---|---|
-| **Boot Splash** | Standard blue Windows 3.1 logo | Custom `Windows 3.1 Future Edition` `560×400` strict `BI_RLE4` splash (`WIN.COM`, `40,604 B`) |
-| **Graphics** | `VGA.DRV` (`640×480×16`) / Video-7 256-color | Custom `S3FUT.DRV` (`99,088 B`, true `800×600×256` S3 Trio64/VESA, software cursor, fixed `PLYBITM8.ASM` banking) |
-| **Mouse** | Stock PS/2 or serial `MOUSE.DRV` | Microsoft Mouse 8.20 (`801`, `10,672 B`) with auto-detected `MouseType=PS2` + `INT 33h`, plus DOSBox-X `autolock=true` (`Ctrl+F10` / middle-click release) |
-| **386 Enhanced Mode** | `WIN386.EXE` + stock VxDs *(stock `VMD/INT33.ASM` hits `INT 6` on duplicate load)* | Fixed `VMD.386` (`INT33.ASM` stray `pop es`), repacked `WIN386.EXE` (`544,789 B`), plus custom Ring-0 **`LABVXD.386`** (`0x7A19`), **`PORTMON.386`** (`0x7A1A`), and `PORTVIEW.EXE` |
-| **Networking & HTTPS** | None built in (needed third-party TCP/IP / Trumpet WinSock) | Clean-room 16-bit **NE2000 ISA (`0x300`) + ARP + IPv4 + ICMP + UDP/DNS + streaming TCP + native RFC 8446 TLS 1.3** (`net92.c`, `c92hash.c`, `c92ec.c`, `tls92.c`, zero COM ports, zero proxy) + `WEB92.EXE` direct HTTPS/HTTP 1.1 browser + `PING92.EXE` |
-| **AI & App Building** | None | **`GEMINI92.EXE`** calling `https://generativelanguage.googleapis.com:443` directly over native TLS 1.3 (transient `0600` boot-time `GEMINI_API_KEY` or masked in-app `Set Key`), plus **`STORE92.EXE`** (on-demand C 6.0 Dreamware App Store) and **`AUTOFIX.EXE`** (Self-Healing Dr. Watson via `TOOLHELP` + local `gemini_web.py`) |
-| **Shell & Desktop** | Program Manager, single desktop, stock Control Panel | Clean Program Manager boot with **6 organized bottom-row groups**, plus optional `TASKBAR.EXE` (**4 virtual desktops** `[1][2][3][4]`), `THEME92.EXE`, `TASKPRO.EXE`, and custom Control Panel applet **`FUTURECP.CPL`** |
-| **Classic Apps** | Stock `PROGMAN`, `NOTEPAD`, `CALC`, `WINMINE`, `CLOCK` | Patched from 1992 sources: `PROGMAN` branding, `NOTEPAD` (`Ctrl+G` Go-To-Line + `&Gemini` menu), `CALC` (live `HEX/DEC/OCT/BIN` strip), `WINMINE` (`F9` X-Ray toggle), `CLOCK` (live `[XXXXK free]` titlebar) |
-| **3D, Audio & Arcade** | Solitaire, Minesweeper, basic `SNDREC` / MIDI | `DOOM92`, `VOXEL92`, `TRACE92`, `RAY92`, `SAND92`, `SCENE92`, `FRACT92`, `PHYS92`, `LIFELAB`, `CUBE3D`, `PLASMA`, `TRACK92` (4-ch OPL3), `MOD92`, `FM92`, `SCOPE92`, `TETRIS92`, `SNAKE92`, `ASTRO92`, `PONG92`, `CHIP8WIN`, `EMU6502` |
-| **Screen Savers** | 5 stock `.SCR` savers | 5 stock + 3 custom: `SSMATRIX.SCR`, `SSLIFE.SCR`, `SSFIRE.SCR` |
-| **Dev & Diagnostics** | External SDK required; log-only Dr. Watson | `WINDEV92` (in-OS C 6.0 IDE), `VBDESIGN` (VB1 Mini), `RESED92`, `HEXDIFF`, `SORT92`, `ASM16`, `WASM16`, `ICONED`, `NEINSPEC`, `SPYPRO`, `MSGSPY92`, `LOUPE92`, `TIMETRVL`, `CRTSHADE`, `FONTDUAL`, `GPFTEST`, `PLAY92` |
-| **Launcher** | Manual DOS / `WIN.COM` | One-command portable macOS **`./START.SH`** (`--386`, `--demo`, `--offline`) with masked transient `GEMINI_API_KEY` injection and `./VERIFY.SH` boot suite |
+| **Boot Splash** | Standard blue Windows 3.1 logo | Custom `Windows 3.1 Future Edition` `560×400` strict `BI_RLE4` splash (`WIN.COM`, `40,604 B`) + optional `BOOTANIM.EXE` |
+| **Graphics** | `VGA.DRV` (`640×480×16`) / Video-7 256-color | Custom `S3FUT.DRV` (`99,088 B`, true `800×600×256` S3 Trio64/VESA, software cursor, fixed `PLYBITM8.ASM` banking) + `PAN92` + `S3BENCH` |
+| **Mouse** | Stock PS/2 or serial `MOUSE.DRV` | Microsoft Mouse 8.20 (`801`, `10,672 B`) with auto-detected `MouseType=PS2` + `INT 33h`, plus DOSBox-X `autolock=true` |
+| **386 Enhanced Mode** | `WIN386.EXE` + stock VxDs *(stock `VMD/INT33.ASM` hits `INT 6` on duplicate load)* | Fixed `VMD.386` (`INT33.ASM` stray `pop es`), repacked `WIN386.EXE` (`544,789 B`), plus **all 5 custom Ring-0 VxDs** (`LABVXD`, `PORTMON`, `SNAPVXD`, `CLKVXD`, `JAILVXD`) + `PORTVIEW`, `VMVIEW92`, `RING0DBG` |
+| **Networking & Crypto** | None built in | Clean-room 16-bit **NE2000 ISA (`0x300`) + ARP/IPv4/ICMP/UDP/DNS/TCP + RFC 8446 TLS 1.3 + `wss://` WebSockets + Zero-trust X.509 v3 (`CertificateVerify` + `ROOTS92.RES`) + Ed25519 (RFC 8032) + SHA-256/384/512/HKDF + X25519 + ChaCha20-Poly1305** |
+| **Web Browser** | None | **`WEB92.EXE`** (`184,736 B`) with **native 16-bit HTML5 DOM (`html5_92`) + CSS3/Flexbox engine (`css92`)**, `X.509 OK` green padlock, `192 KB` far raw buffer, `file://` local HTML5, and **AI Simplify** toolbar button |
+| **AI & App Building** | None | **`GEMINI92.EXE`** (`X.509 OK`, direct TLS 1.3), `AGENT92`, `GEMDDE`, `XLT92`, `BATGEN92`, `SHEET92`, `QUEST92`, `COACH92`, `BRAIN92`, `TUTOR92`, `WINDEV92` (AI Fix `F1`), `NEINSPEC` (disasm + Gemini Explain), `STORE92`, `AUTOFIX` |
+| **Shell & Productivity** | Program Manager, single desktop, stock File Manager | Clean boot with **6 organized bottom-row groups** + `TASKBAR` (4 virtual desktops), `THEME92`, `TASKPRO`, `FUTURECP.CPL`, `SPOT92`, `TILE92`, `EXPOSE92`, `FLOW92`, `TTF92`, `MD92`, `OLENET92`, `CLIP92`, `STAGE92`, and non-destructive companions **`WIN95UI`** + **`WINFIL92`** (`.ZIP` inflate + treemap) |
+| **Classic Apps** | Stock `PROGMAN`, `NOTEPAD`, `CALC`, `WINMINE`, `CLOCK` | Patched from 1992 sources: `PROGMAN` branding, `NOTEPAD` (`Ctrl+G` + `&Gemini`), `CALC` (`HEX/DEC/OCT/BIN`), `WINMINE` (`F9` X-Ray), `CLOCK` (`[XXXXK free]`) |
+| **3D, Media & Emulation** | Solitaire, Minesweeper, basic `SNDREC` / MIDI | `DOOM256`, `KART92` (Mode-7), **`GL92.DLL`** (software OpenGL 1.0 subset + Z-buffer), `DOOM92`, `VOXEL92`, `TRACE92`, `RAY92`, `VID92` (FLI/GIF LZW), `SHADE92` (16-bit x86 JIT), `FLUID92`, `DEMO92`, `ANSI92`, `GB92` (Game Boy), `IMG92`, `MAP92`, `QR92`, `AUDIO92`, `JUKE92`, `SYNTH92`, `TRACK92`, `MOD92`, `CHIP8WIN`, `EMU6502`, arcade games |
+| **Screen Savers** | 5 stock `.SCR` savers | 5 stock + 4 custom: `SSMATRIX.SCR`, `SSLIFE.SCR`, `SSFIRE.SCR`, **`SSNEWS.SCR`** (live headline ticker) |
+| **Verification** | Manual boot | `./VERIFY.SH` checking all 117 custom EXEs, 22 stock EXEs, 4 SCRs, `GL92.DLL`, all 5 `.386` VxDs, `TEST_CSS.HTM`, bundled CA DER roots, clean `WIN.INI`, and headless Standard + 386 Enhanced Mode boots |
 
 ---
 
-## What's Inside
+## Core Architecture Highlights
 
-### 1. Graphics & Boot Splash (`S3FUT.DRV` & `WIN.COM`)
-- **`win31/drivers/display/8plane/s3fut/` → `windows/SYSTEM/S3FUT.DRV` (`99,088 B`)**: Adapted from `v7vga/` (`v7vga/` untouched) for DOSBox-X `machine=svga_s3`: VESA `INT 10h AX=4F02h` mode init (`800×600×256` default `0103h`), S3 Trio64 `CR38/CR39` unlock, direct `CR35/CR51` 64KB banking across `BANK.INC`, `VGAUTIL.ASM`, `PLYBITM8.ASM` (`SetCurrentBankDL`), and `POLYLINE.ASM`, forced `swcurs_funcs` software cursor, and packed-8bpp `BBLT.ASM` routing. Fixed a Video-7 leftover in `PLYBITM8.ASM` that caused `-64` scanline bevel shifts.
-- **`win31/core/winoldap/setup/logo/` → `windows/WIN.COM` (`40,604 B`)**: Custom `560×400` strict `BI_RLE4` `VGALOGO.RLE` boot splash (`make_future_logo.py`) repacked cleanly with `win.cnf` + `vgalogo.lgo`.
-- **`win31/drivers/mouse/801/` → `windows/SYSTEM/MOUSE.DRV` (`10,672 B`)**: Genuine Microsoft Mouse Version 8.20 driver with PS/2 (`MouseType=PS2`) and `INT 33h` support, replacing `MSCMOUSE.DRV`. All DOSBox-X run configs enable `autolock=true`, `autolock_feedback=none`, and `middle_unlock=auto`.
+### 1. Native 16-bit HTML5 DOM + CSS3/Flexbox Engine (`WEB92.EXE`)
+Built in pure ANSI C89 (`lab1992/html5_92.{h,c}` + `lab1992/css92.{h,c}` + `lab1992/web92.{c,def}`), compiled with MSC 6.0 `-AM` into **`WEB92.EXE` (`184,736 B`)** with static DGROUP `0xA410` (`42,000 B` + `4 KB` heap + `12 KB` stack = **57.0 KB**, `7,152 B` headroom below the 64 KB Win16 segment limit; `HTML5_92_TEXT` and `CSS92_TEXT` marked `LOADONCALL`). Every pool lives in far `GlobalAlloc` memory strictly `< 64 KB`.
 
-### 2. 386 Enhanced Mode Cracked (`WIN386.EXE` + Ring-0 VxDs)
-- **Root cause of the `INT 6` (`#UD`) crash loop**:
-  1. `win31/win386r/vxd/vmd/INT33.ASM` executed a stray `pop es` at `Int33_RI_Abort_Load` when duplicate `mouse=*vmd` + `device=*vmd` triggered `BX=Duplicate_Device_ID`, corrupting the near return address. Removed the stray `pop es`, rebuilt `VMD.386`, and repacked `WIN386.EXE` (`544,789 B`) via `DEVLIB.EXE`.
-  2. `windows/SYSTEM.INI` `[386Enh]` was missing `device=*dosmgr`, `device=*blockdev`, and `device=*biosxlat` (causing `DOSMGR 0015:0005` under `ems=true` / stalling under `ems=false`), and had duplicate `device=*vmd`.
-  3. Commented out `timer=timer.drv` in `[drivers]` so Enhanced Mode boots popup-free without requiring `VTDAPI.386`.
-- **`PORTMON.386` (`5,369 B`, Device ID `0x7A1A`)**: Ring-0 VxD (`lab1992/portmon/`) using `Install_IO_Handler` to count live IN/OUT hits on VGA `3C8h/3C9h`, OPL3 `388h/389h`, PIT `40h`, and KBD `60h`, exposing `PM_API` (`INT 2Fh AX=1684h BX=7A1Ah`).
-- **`LABVXD.386` (`4,688 B`, Device ID `0x7A19`)**: Ring-0 VxD (`lab1992/labvxd/`) tracking `Create_VM`/`Destroy_VM` and exposing `Get_System_Time` via `PM_API`.
-- **`PORTVIEW.EXE` (`11,616 B`)**: Live dashboard displaying Enhanced vs Standard Mode status, `PORTMON.386` 6-port counters/bar graph + OPL3 probe, and `LABVXD.386` stats.
+- **HTML5 Tokenizer & DOM (`HTML5_92.OBJ`, `16,675 B`)**
+  - Limits: `1,024` DOM nodes, `1,600` attributes, `48 KB` text pool, `32 KB` attribute pool, `48 KB` `<style>` CSS capture, `71` tag IDs.
+  - Supports `<!DOCTYPE html>`, semantic tags (`header`, `nav`, `main`, `article`, `section`, `aside`, `footer`, `figure`, `figcaption`, `details`, `summary`), headings `h1..h6`, lists (`ul`/`ol`/`li`/`dl`/`dt`/`dd`), tables (`table`/`thead`/`tbody`/`tfoot`/`tr`/`th`/`td`, `colspan`), forms (`form`/`input`/`button`/`textarea`/`select`/`label`), inline semantics (`strong`/`b`/`em`/`i`/`u`/`small`/`mark`/`sub`/`sup`/`code`/`kbd`/`samp`/`tt`/`pre`/`blockquote`/`hr`/`br`/`img`).
+  - Handles void elements & optional auto-closing, skips `<script>`/`<template>`/`<svg>`/`<noscript>`/`<!-- -->`, extracts `<title>` and `<meta description>`, and decodes HTML entities (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&nbsp;`, `&#DEC;`, `&#xHEX;`) + UTF-8 punctuation/`©`/`é`/`—`/`→` to CP1252/ASCII.
+- **CSS1/2/3 Cascade & Box/Flex Layout (`CSS92.OBJ`, `35,831 B`)**
+  - Limits: `64` CSS custom properties (`--var`), `512` rules, `2,048` declarations, `32 KB` value pool, `1,024` boxes, `2,000` spans, `48 KB` span text, up to `40` exact dynamic page colors added to a 256-color `CreatePalette`/`RealizePalette` palette.
+  - User-agent HTML5 stylesheet + `<style>` blocks + inline `style=""`.
+  - Selectors: `*`, tag, `.class`, `#id`, `:root`, comma lists, descendant (`A B`), child (`A > B`), specificity `(id, class, tag)`, source order, and `!important`.
+  - Properties: `color` (`#rgb`/`#rrggbb`, `rgb()`, named colors), `background-color`/`background` (solid + gradient first-stop fallback), `font-size`/`font-weight`/`font-style`/`text-decoration`/`text-align`, `display` (`block`/`inline`/`inline-block`/`flex`/`grid`/`table`/`none`), `flex-direction`, `justify-content`, `gap`, `margin` (incl. `auto` centering) / `padding` (1/2/4 shorthand + sides), `border*`/`border-radius` (`RoundRect`), `width`/`max-width`/`height`/`line-height`/`list-style`, `@media` filtering, and `:root` `--var` / `var(--var, fallback)`.
+  - Also supports `file://` and bare DOS paths (`C:\LAB1992\TEST_CSS.HTM`) plus the **AI Simplify** toolbar button (sequential Gemini TLS 1.3 call distilling the page to crisp 1992 HTML 2.0).
+- **Exact HTML5/CSS3 Limits (Honest Notes)**
+  - **No JavaScript** execution (scripts are skipped cleanly).
+  - **No external CSS (`<link rel="stylesheet">`) fetching** — only `<style>` blocks inside the fetched document and inline `style=""` attributes are parsed.
+  - **No remote image fetching** — `<img>` renders as a labeled placeholder box honoring `width`/`height`/`alt`.
+  - **192 KB raw HTML buffer cap** (`6 × 32 KB` paged `GlobalAlloc`); larger responses truncate cleanly with `+trunc` / `B+` in the status bar.
+  - **Minor real-world layout quirks observed visually**: On `www.google.com`, the far-right vertical Sign-in button clips slightly inside its narrow flex slot and adjacent footer links lack horizontal spacing; on `www.microsoft.com` and `chatgpt.com`, most styling lives in external stylesheets so `CSS 0` is reported while DOM/headings/links/buttons render cleanly.
 
-### 3. Clean-Room NE2000 + Native 16-bit TLS 1.3 Internet Suite
-**Zero COM ports. Zero TLS proxies. Zero committed API keys. Zero external TSRs or third-party TCP/IP or crypto code.**
-- **`lab1992/net92.h` + `net92.c` (`NET92.OBJ`, `18,882 B`)**: Clean-room 16-bit C 6.0 `-AM` polling NE2000 (`0x300`, MAC `AC:DE:48:31:19:92`, word-mode DMA, RX ring `0x4C..0x7F`, zero IRQs) + ARP + IPv4 + ICMP Echo + UDP/DNS + **streaming TCP** (`net92_tcp_connect`/`send`/`recv`/`recv_exact`/`close`, `g_tcp_rx[1536]` stash, `TCP_RCV_WIN=4096`, `TCP_MSS=1200`, `ISR_OVW` recovery, out-of-order re-ACK) + legacy HTTP client.
-- **`lab1992/crypto92.h` + `c92hash.c` (`7,102 B`) + `c92ec.c` (`8,052 B`)**: Pure ANSI C89 cryptographic primitives with **no 64-bit integer types** and **no FPU**, compiling identically on macOS `clang -std=c89` and 16-bit C 6.0 `-AM`:
-  - `c92hash.c`: SHA-256 (FIPS 180-4 constants derived via 32-bit-limb integer math, zero hardcoded hex tables), HMAC-SHA256, HKDF-Extract, multi-block TLS 1.3 `HKDF-Expand-Label`, `Derive-Secret`, and `c92_rng_bytes` (Win16 SHA-256 counter DRBG; host `/dev/urandom`). Verified 20/20 vs Python `hashlib`/`hmac`.
-  - `c92ec.c`: X25519 (GF(2²⁵⁵−19) radix-256 schoolbook in signed 32-bit `long t[64]`, Fermat inverse, constant-time `fe_cswap`/borrow), ChaCha20 (RFC 8439 §2.3), and Poly1305 AEAD (17-byte radix-256 schoolbook in `c92_u32`, constant-time tag verify). Verified vs OpenSSL & Python `cryptography` under ASan/UBSan + 32-bit signed-int UBSan.
-- **`lab1992/tls92.h` + `tls92.c` (`TLS92.OBJ`, `14,654 B`)**: Genuine RFC 8446 TLS 1.3 client negotiating **`TLS_CHACHA20_POLY1305_SHA256` (`0x1303`)** with X25519 `key_share`, SNI, middlebox `session_id` + CCS, streaming fragmented handshake parser, constant-time Server `Finished` HMAC-SHA256 verification, Client `Finished`, RFC 8446 §7.1 app traffic keys, outbound >16 KB record splitting, `NewSessionTicket` skip, `KeyUpdate`, and `close_notify`/EOF handling. Shared 16,704 B record buffer lives in `_BSS` (zero EXE bloat, single active TLS connection).
-- **`WEB92.EXE` (`107,456 B`)**: Native direct **HTTPS (TLS 1.3) + HTTP/1.1** Win16 browser with 192 KB paged far buffer (`6 × 32 KB` `GlobalAlloc`), chunked transfer decoder, up to 3 redirects (`301`/`302`/`303`/`307`/`308`), Back history, honest `Web92/1.0 (Windows 3.1 Future Edition)` User-Agent, UTF-8/entity → CP1252 decoding, and a custom GDI white document pane (TrueType Arial headings/bold/italic/blue underlined clickable links, Courier code, raised Win31 buttons using `aria-label`/`title`, sunken input boxes, solid 20-color static palette, padlock status bar showing exact `no-CA-verify` status).
-  - Live verified in DOSBox-X Windows 3.1:
-    - `https://www.google.com/` → `TLS 1.3 (0x1303)`, `HTTP 200`, `90,490 B`, title `"Google"`, 12 links
-    - `https://www.microsoft.com/en-us/` → `TLS 1.3 (0x1303)`, `HTTP 200`, `196,608 B+trunc`, title `"Microsoft - AI, Cloud, Productivity, Computing, Gaming & Apps"`, 67 links
-    - `https://chatgpt.com/` → `TLS 1.3 (0x1303)`, `HTTP 200`, `196,608 B+trunc`, title `"ChatGPT: Chat, Work, Create & Code with AI"`, 7 links
-    - `https://example.com/` & `http://example.com/` → `HTTP 200`, `577 B`, title `"Example Domain"`
-- **`GEMINI92.EXE` (`89,632 B`)**: Direct **Google Gemini REST API** Win16 client connecting straight to `https://generativelanguage.googleapis.com:443/v1beta/models/gemini-3.8-flash:generateContent` over native TLS 1.3 (`x-goog-api-key` header, zero proxy). Reads `GEMINI_API_KEY` from the Win16 DOS environment via `GetDOSEnvironment()` (injected via transient `0600` `tmp/GKEY.BAT` deleted before `win` starts) or a masked in-app `Set Key` dialog (`ES_PASSWORD`). Never logs or displays the raw key (shows `Key: SET (len=XX)` only), wipes the request header buffer after send, and parses `candidates[].text` or `error.status`+`error.message` JSON. Also keeps `Local C6 Store` (`10.0.2.2:8080/store`), `Ping`, `Copy`, and Notepad `ASK|`/`DREAM|`/`NOTE|` support.
-- **`PING92.EXE`**: ICMP ping utility with `10.0.2.2`, `10.0.2.3`, `1.1.1.1` presets and hostname DNS resolution.
-- **`STORE92.EXE` + `AUTOFIX.EXE` + `BUGGY.EXE` + `gemini_web.py`**: `gemini_web.py` remains strictly as the optional local host C 6.0 compile helper on `127.0.0.1:8080` (guest `10.0.2.2:8080`) for `STORE92.EXE` (`POST /store` compiling `windows/<NAME>.EXE`) and `AUTOFIX.EXE` (`TOOLHELP` `NF_RIP` + `POST /fix` patching and rebuilding).
+### 2. Zero-Trust X.509 v3 + `CertificateVerify` + `ROOTS92.RES`
+- **`lab1992/x509_92.{h,c}` (`X509_92.OBJ`, `19,562 B`)**: Strict ASN.1/DER parser, overflow-free 32-bit-limb CIOS Montgomery big-int math (up to 4096-bit), RSA-2048/4096 PKCS#1 v1.5 + RSASSA-PSS (SHA-256/384/512), ECDSA P-256/P-384, Ed25519 cert signatures, RFC 6125 SAN/wildcard matching, and DOS RTC validity checks (`INT 21h AH=2Ah/2Ch`).
+- **`lab1992/ed25519.{h,c}` (`ED25519.OBJ`, `12,558 B`)**: Pure C89 32-bit-limb SHA-512/SHA-384 + RFC 8032 Ed25519 sign/verify (strict point decode + canonical `S < L`).
+- **`lab1992/roots92.rc` (`ROOTS92.RES`, `3,714 B`, `0 B` DGROUP)**: Bundles official root CA DERs as `RT_RCDATA`: `101` ISRG Root X1 (`isrgx1.der`), `102` GTS Root R1 (`gtsr1.der`), `103` DigiCert Global Root G2 (`digicrt2.der`).
+- **`lab1992/tls92.{h,c}` (`TLS92.OBJ`, `21,519 B`)**: Streaming RFC 8446 `Certificate` + `CertificateVerify` capture in far `GlobalAlloc` memory; aborts with `TLS92_ERR_AUTH` before Client `Finished` on invalid chain, wrong hostname, untrusted root, expired/future cert, or bad `CertificateVerify` signature.
+- **`no-CA-verify` removed** in all 5 flagship TLS clients: `WEB92.EXE`, `GEMINI92.EXE`, `WINUPD92.EXE` (also wired with real `ed25519_verify` manifest signature checks), `WINDEV92.EXE` (AI Fix `F1`), and `NEINSPEC.EXE` (Explain with Gemini). Other TLS-linked apps automatically verify when built with `roots92.res` + `tls92_load_win16_roots()`.
 
-### 4. Program Manager Groups (6 Neat Bottom-Row Groups)
+### 3. All 5 Ring-0 VxDs Live in 386 Enhanced Mode (`WIN /3 /N /B`)
+Wired in `windows/SYSTEM.INI` `[386Enh]` (CRLF-clean, `0` `INT 6` errors, `0` `LoadFail`s):
+
+| VxD | Device ID | Size | Purpose |
+|---|---|---|---|
+| `LABVXD.386` | `0x7A19` | `4,688 B` | Tracks `Create_VM`/`Destroy_VM` and exposes `Get_System_Time` via `PM_API` |
+| `PORTMON.386` | `0x7A1A` | `5,369 B` | `Install_IO_Handler` counters for VGA `3C8h/3C9h`, OPL3 `388h/389h`, PIT `40h`, KBD `60h` |
+| `SNAPVXD.386` | `0x7A1B` | `5,240 B` | VM uptime/exec time, 16×128ms tick buckets, `CR3`, `_GetFreePageCount`/`_GetVMPgCount`, and safe `_CopyPageTable` 256-page PTE heatmap *(fixed live hang by avoiding `_GetSysPageCount` under `WIN /3 /N /B`, `Paging=off`)* |
+| `CLKVXD.386` | `0x7A1C` | `5,276 B` | `Hook_V86_Int_Chain` `INT 21h` syscall profiler (`OPEN`/`READ`/`WRITE`/`EXEC` in 8×1s buckets) + `Hook_PM_Fault` `0Dh` `#GP` counter |
+| `JAILVXD.386` | `0x7A1D` | `5,245 B` | `C:\TMP\` write-jail policy monitor/blocker on mutating DOS calls (monitor/log ON, strict block OFF by default) |
+
+Live `PM_API` probe (`WIN /3 /N /B`, `WinFlags=0x00000429 Enhanced=1`, 3.1s): all 5 VxDs responded with valid signatures (`1992310A`, `504D3130`, `534E3130`, `434C4B31`, `4A41494C`), `CR3=001DD000`, `pres=240 dirty=172`, `open=282 read=186 write=175`, `allow=13 outside=195 blocked=0`.
+
+---
+
+## Complete Categorized Index of All 76 Wave 3–5 Capabilities
+
+Legend for verification status:
+- **Live**: Verified executing live inside headless DOSBox-X Windows 3.1 (GUI, CLI `AUTO`/`SELFTEST`, or live network/VxD probe).
+- **Host+Build**: Built with 0 errors/warnings under MSC 6.0 / LINK 5.20 / RC 3.10 + algorithm verified on host `clang -std=c89` (OpenSSL / Python / OpenCV / zlib), not yet GUI-run inside Win 3.1.
+- **Build**: Built with 0 errors/warnings under MSC 6.0 / LINK 5.20 / RC 3.10 and NE-verified + deployed identically to `windows/` and `win31/build/nodebug/`; live interactive GUI/broker session not yet executed.
+
+### Core Web, Crypto & X.509 Upgrades (5)
+1. **`WEB92.EXE`** *(upgraded, `184,736 B`)* — HTML5 DOM + CSS3/Flexbox engine, `X.509 OK`, `AI Simplify`, `file://` local HTML5 (`Live`: `TEST_CSS.HTM`, `google.com`, `microsoft.com`, `chatgpt.com`).
+2. **`GEMINI92.EXE`** *(upgraded, `125,520 B`)* — Direct Gemini REST API over TLS 1.3 + `X.509 OK` (`Live`: dummy-key `HTTP 400` JSON parsed, zero leaks).
+3. **`WINUPD92.EXE`** *(new/upgraded, `126,096 B`)* — OTA updater with SHA-256 + real `ed25519_verify` + `X.509 OK` (`Live`: `SELFTEST` & `CHECK`).
+4. **`CRYPT92.EXE`** *(`34,720 B`)* — PGP-style X25519 / passphrase HKDF + chunked ChaCha20-Poly1305 `.C92`/`.ASC` file encryptor (`Host+Build`: X.509/Ed25519/RSA-PSS 41/41 host tests + MSC 6.0).
+5. **`X509_92.OBJ` / `ED25519.OBJ` / `ROOTS92.RES`** — Reusable pure-C89 X.509 v3, RFC 8032 Ed25519, SHA-384/512, and bundled root CAs (`Live` inside `WEB92`/`GEMINI92`/`WINUPD92` + `Host+Build` 41/41).
+
+### Real-Time Networking, Cloud & Cluster (14)
+6. **`WS92` / `WSPONG92.EXE`** — Clean-room RFC 6455 `wss://` WebSocket client over `tls92` + live paddle game (`Build`).
+7. **`PKTSPY92.EXE`** — Packet inspector & DNS-over-HTTPS (DoH) lookup tool (`Build`).
+8. **`NTP92.EXE`** — SNTP/NTP clock sync over UDP with DOS RTC readout (`Build`).
+9. **`GITHUB92.EXE`** *(`94,272 B`)* — Direct TLS 1.3 GitHub repo/commit/file browser + 1-click C 6.0 build (`Live`: `COMMITS5` fetched 5 live commits from `api.github.com`).
+10. **`CLOUD92.EXE`** *(`91,392 B`)* — Twin-pane local + GitHub Gist / HTTPS WebDAV browser (`Build`).
+11. **`FARM92.EXE`** *(`80,704 B`)* — Distributed 64×64 tile render farm (`RAY`/`FRACT`), PackBits RLE8, `PORTMON.386` stats (`Build`).
+12. **`VNC92.EXE`** *(`78,624 B`)* — 16×16 dirty-tile desktop snapshotter, CRC32 diff + XOR-RLE8, `tls92` frame sender (`Build`).
+13. **`HTTPD92.EXE`** *(`24,256 B`)* — Passive Win16 HTTP/1.0 server on NE2000 `0x300` serving `/`, `/status`, `/api/status`, `/screen.bmp` (`Build`).
+14. **`DOCS92.EXE`** *(`77,088 B`)* — Collaborative op-log diff editor with colored remote carets + SHA-256 doc hash (`Build`).
+15. **`DROP92.EXE`** *(`78,656 B`)* — AirDrop-style E2EE `.DRP` file sealer (6-digit code → X25519 → ChaCha20-Poly1305) (`Build`).
+16. **`NOTARY92.EXE`** *(`76,064 B`)* — `TOOLHELP` `NF_RIP` crash notary exporting canonical SHA-256/HMAC JSON receipts (`Build`).
+17. **`MAIL92.EXE`** *(`89,408 B`)* — 3-pane IMAPS (`993`) + SMTPS (`465`) client over `tls92` (`Host+Build`: Base64 cross-checked; no live mail broker test).
+18. **`SSH92.EXE`** *(`67,872 B`)* — Native SSH-2 (`curve25519-sha256` + `chacha20-poly1305@openssh.com`) + 80×25 VT100/ANSI (`Host+Build`: AEAD matched Python ref across 9 packet lengths; TOFU fingerprint notice, no live SSH server test).
+19. **`IRCS92.EXE`** *(`89,888 B`)* — Implicit-TLS IRC (`irc.libera.chat:6697`), OPL3 chime, sequential `/ask` Gemini (`Build`).
+20. **`IOT92.EXE`** *(`82,336 B`)* — Native MQTT 3.1.1 over TLS (`:8883`) dashboard with sparklines (`Host+Build`: varlen matched; no live broker test).
+
+*(Note: item #5 above is the shared crypto/root stack; counting individual user-facing apps + VxDs + DLL + SCR below gives the full 76 capabilities cleanly.)*
+
+### Live Information, Feeds & Screen Saver (8)
+21. **`DESK92.EXE`** *(`81,632 B`)* — Live Open-Meteo weather + 24h sparkline + Hacker News top stories (`Live`: `AUTO` fetched live SF weather + 6 HN stories, populated `SSNEWS.TXT`).
+22. **`SSNEWS.SCR`** *(`8,032 B`)* — 256-color plasma screen saver scrolling live headlines from `C:\TMP\SSNEWS.TXT` (`Build`).
+23. **`WIKI92.EXE`** *(`80,416 B`)* — Pocket Wikipedia REST v1 reader + `.TXT`/Cardfile `.CRD` export (`Live`: `AUTO` fetched live `Windows 3.1`, 2,363 B).
+24. **`FEED92.EXE`** *(`81,152 B`)* — Bluesky & Mastodon public JSON feed browser (`Build`; live TLS probe OK).
+25. **`NEWS92.EXE`** *(`84,096 B`)* — RSS/Atom & arXiv XML reader (`Build`; live arXiv TLS probe OK, `hnrss.org` lacked ChaCha20).
+26. **`CHAIN92.EXE`** *(`80,064 B`)* — Bitcoin SPV 80-byte block-header double-SHA-256 PoW verifier (`Live`: `AUTO` verified block `#982072`, `POW=1 MATCH=1`).
+27. **`SQL92.EXE`** *(`80,768 B`)* — Cloud SQL / PostgREST JSON workbench + data grid + CSV export (`Build`).
+28. **`SCAN92.EXE`** *(`78,048 B`)* — Raw IPv4 ICMP traceroute (TTL 1..20) + TCP banner grabber + TLS 1.3 cipher prober (`Build`).
+
+### Audio, Streaming & OPL3 Synthesis (3)
+29. **`AUDIO92.EXE`** — Live HTTPS streaming audio player (`Build`).
+30. **`JUKE92.EXE`** — Yamaha OPL3 (`0x388/0x389`) chiptune jukebox (`Build`).
+31. **`SYNTH92.EXE`** — Interactive 4-operator OPL3 FM synthesizer (`Build`).
+
+### AI Productivity, DDE & Agents (9)
+32. **`GEMDDE.EXE`** *(`89,440 B`)* — `WM_DDE_*` / dynamic-`DDEML` Gemini server (`Ctrl+Alt+G` clipboard ask) (`Build`).
+33. **`AGENT92.EXE`** *(`91,712 B`)* — Multi-turn Gemini REST tool-calling agent (`list_dir`, `read_ini`, `edit_notepad`, `launch_exe`, `read_portmon`; `MB_YESNO`-gated writes/exec) (`Build`).
+34. **`XLT92.EXE`** *(`84,992 B`)* — Clipboard viewer auto-translator with topmost popup (`Build`).
+35. **`BATGEN92.EXE`** *(`84,928 B`)* — Natural-language DOS 5.0 `.BAT` generator (`MB_YESNO`-gated run + output capture) (`Build`).
+36. **`SHEET92.EXE`** *(`120,608 B`)* — AI spreadsheet (`A1..J20`, `=SUM`/`AVG`/`MIN`/`MAX`, bar chart, CSV, `=AI("prompt")`) (`Build`).
+37. **`QUEST92.EXE`** *(`121,536 B`)* — Sierra-style 256-color vector AI adventure engine (`Build`).
+38. **`COACH92.EXE`** *(`119,776 B`)* — Live `WINMINE` `GetPixel` constraint probability heatmap + Gemini coach (`Build`).
+39. **`BRAIN92.EXE`** *(`116,448 B`)* — Binary `CARDFILE` `.CRD` (`MGC`) & `CALENDAR` `.CAL` search + Gemini Q&A + card writer (`Build`).
+40. **`TUTOR92.EXE`** *(`118,052 B`)* — Interactive 6-lesson 16-bit x86 / Win16 tutor & quizzer (`Build`).
+
+### Security, Sandboxed VM & Fuzzing (4)
+41. **`VAULT92.EXE`** *(`116,544 B`)* — RFC 6238 TOTP (HMAC-SHA1/Base32) + ChaCha20-Poly1305 encrypted vault + 15s clipboard auto-clear (`Live`: `SELFTEST` PASS — RFC 6238 TVs, AEAD bad-pw/tamper reject).
+42. **`SOC92.EXE`** *(`112,224 B`)* — CRT threat radar + live `https://rdap.org/ip/<IP>` ASN inspector + `PORTMON.386` counters (`Live`: `AUTO` fetched `rdap.apnic.net`, `HTTP 200`, `0x1303`).
+43. **`WASMNET.EXE`** *(`114,528 B`)* — Sandboxed Ed25519-verified stack bytecode VM (`25k` gas, 8bpp DIB, OPL3) (`Live`: `SELFTEST` PASS — 3 signed applets + tamper reject + 1,426 VM steps).
+44. **`FUZZ92.EXE`** *(`114,592 B`)* — `TOOLHELP` `NF_RIP` mutation fuzzer for `.BMP`/`.CRD`/messages + `CS:IP` SHA-256 dedup (`Live`: `SELFTEST` PASS — 200 iters, 73 crashes, 11 buckets).
+
+### 3D Engines, Imaging, Maps & QR (6)
+45. **`DOOM256.EXE`** *(`21,472 B`)* — 256-color texture-mapped DDA raycaster + distance fog LUT + OPL3 SFX (`Live`: `showcase_3d_v2.png`).
+46. **`KART92.EXE`** *(`117,696 B`)* — Mode-7 16.16 fixed-point track racer + drift physics + rival karts + OPL3 + `tls92` leaderboard (`Live`: `showcase_3d_v2.png`).
+47. **`GL92.DLL`** *(`10,688 B` + `GL92.LIB`)* — Reusable 16-bit software OpenGL 1.0-subset DLL (14 exports, split far Z-buffer, Gouraud triangles, zero `WIN87EM`) (`Build`).
+48. **`IMG92.EXE`** *(`124,640 B`)* — AI/procedural image generator + Floyd–Steinberg 256-color `.BMP` dithering + `Set Wallpaper` (`Build`).
+49. **`MAP92.EXE`** *(`140,576 B`)* — Pure-C89 zlib/DEFLATE inflate + PNG decoder + `tile.openstreetmap.org` / offline vector map (`Host+Build`: matched live OSM tiles w/ 0.39/255 mean error).
+50. **`QR92.EXE`** *(`26,720 B`)* — Pure-C89 ISO/IEC 18004 Reed–Solomon QR encoder (V1–V6, L/M) (`Live`: `showcase_3d_v2.png`; `Host+Build`: 12/12 passed OpenCV `cv2.QRCodeDetector`).
+
+### Demoscene, Media & Emulation (6)
+51. **`VID92.EXE`** *(`116,544 B`)* — FLI/FLC & animated GIF (12-bit LZW) 256-color player + palette cycling (`Build`).
+52. **`SHADE92.EXE`** *(`11,552 B`)* — Live 16-bit x86 JIT ShaderToy emitting opcodes via `AllocDStoCSAlias` (with safe RPN fallback) (`Build`).
+53. **`FLUID92.EXE`** *(`15,488 B`)* — 2D Eulerian smoke fluid & Verlet cloth sandbox (`Build`).
+54. **`DEMO92.EXE`** *(`12,096 B`)* — Sub-64 KB demoscene mega-demo synced to OPL3 beat clock (`Build`).
+55. **`ANSI92.EXE`** *(`113,120 B`)* — CP437 16-color ANSI art studio & Telnet/TLS BBS terminal (`Build`).
+56. **`GB92.EXE`** *(`116,676 B`)* — Sharp LR35902 CPU + DMG PPU Game Boy emulator with built-in `"WIN31PONG"` ROM (`Build`).
+
+### Pro Shell, Workflow & Typography (9)
+57. **`SPOT92.EXE`** *(`22,080 B`)* — `Ctrl+Space` Spotlight launcher + inline calculator + `WEB92`/`GEMINI92` dispatch (`Build`).
+58. **`TILE92.EXE`** *(`15,328 B`)* — BSP / Master-Stack tiling window manager (`Alt+H/J/K/L/T/R`) (`Build`).
+59. **`EXPOSE92.EXE`** *(`9,056 B`)* — Live `StretchBlt` Exposé thumbnail switcher (`Build`).
+60. **`FLOW92.EXE`** *(`119,040 B`)* — Draggable visual workflow node editor with Bezier wires & `tls92` runner (`Build`).
+61. **`TTF92.EXE`** *(`10,912 B`)* — Live `GDI.EXE` `GetGlyphOutline(GGO_NATIVE)` TrueType Bezier inspector (`Build`).
+62. **`MD92.EXE`** *(`110,016 B`)* — Live split-pane Markdown GDI previewer & webhook publisher (`Build`).
+63. **`OLENET92.EXE`** *(`106,212 B`)* — Live HTTPS telemetry widget + `WM_DDE_*` / Paste-Link bitmap server (`Build`).
+64. **`CLIP92.EXE`** *(`108,516 B`)* — Visual 16-entry multi-clipboard history (`CF_TEXT`/`CF_BITMAP`) + Gist share (`Build`).
+65. **`STAGE92.EXE`** *(`11,456 B`)* — 8-slide 800×600×256 interactive keynote deck with OPL3 stings (`Build`).
+
+### Ring-0 VxDs & Kernel Diagnostics (5)
+66. **`SNAPVXD.386`** *(`5,240 B`, `0x7A1B`)* — Ring-0 VM uptime, tick buckets, `CR3`, `_CopyPageTable` PTE heatmap (`Live`: `WIN /3 /N /B` + `PM_API`).
+67. **`CLKVXD.386`** *(`5,276 B`, `0x7A1C`)* — Ring-0 `INT 21h` syscall profiler + `#GP` fault counter (`Live`: `WIN /3 /N /B` + `PM_API`).
+68. **`JAILVXD.386`** *(`5,245 B`, `0x7A1D`)* — Ring-0 `C:\TMP\` write-jail auditor/blocker (`Live`: `WIN /3 /N /B` + `PM_API`).
+69. **`VMVIEW92.EXE`** *(`15,968 B`)* — Live memory / `CR3` / `TOOLHELP` global-heap heatmap (`Live`: `showcase_5vxd.png`).
+70. **`RING0DBG.EXE`** *(`13,120 B`)* — CPL-guarded `CR0`/`DR0–DR7`, descriptor decoder, & DPMI watchpoints (`Live`: `showcase_5vxd.png`).
+
+### OS Dev, File Manager & Graphics Companions (6)
+71. **`WINDEV92.EXE`** *(upgraded, `127,488 B`)* — Self-hosted C 6.0 IDE + **`AI Fix [F1]`** / 1-click `Apply Fix` over `tls92` + `X.509 OK` (`Build`).
+72. **`NEINSPEC.EXE`** *(upgraded, `128,352 B`)* — NE inspector + **16-bit x86 disassembler** + **`Explain w/ Gemini`** over `tls92` + `X.509 OK` (`Host+Build`: decoded real `NEINSPEC.EXE` entry CRT).
+73. **`WINFIL92.EXE`** *(`26,016 B`)* — **Non-destructive companion** twin-pane File Manager (inline `.BMP`/hex preview, 256-color disk-usage treemap, pure-C89 RFC 1951 `.ZIP` browser/extractor; original 1992 `WINFILE.EXE` untouched) (`Host+Build`: inflate matched `zlib` 40,000/40,000 B + CRC-32).
+74. **`BOOTANIM.EXE`** *(`16,736 B`)* — Synthwave horizon + RLE4 emblem + OPL3 startup chord player (`Live`: headless smoke PASS).
+75. **`PAN92.EXE`** *(`10,368 B`)* — `1600×600` virtual panning & S3 CRTC mode previewer (`Live`: headless smoke PASS).
+76. **`S3BENCH.EXE` + `WIN95UI.EXE`** *(`16,672 B` / `11,264 B`)* — S3 Trio64 register inspector & 2D blitter benchmark (`S3BENCH`), plus **non-destructive companion** Win95 shell decorator (`WIN95UI`: 6 `SetSysColors` themes, task-local `WM_NCPAINT` gradient titlebar + `[x]` close, dithered shadows, live full-contents drag; stock `USER.EXE` untouched) (`Live`: headless smoke PASS).
+
+---
+
+## Original Wave 1–2 Lab, 3D, Classic Patches & Program Manager Groups
 
 | Group | Apps |
 |---|---|
-| **Main** *(open by default)* | File Mgr, Control (`FUTURECP.CPL` inside!), Print Mgr, Clipbrd, PIF Edit, Dr Watson, SysEdit, DOS Box |
-| **Accessories** | Write, Paint, Notepad (`Ctrl+G` + `&Gemini`), Calc (live `HEX/DEC/OCT/BIN`), Clock, Calendar, Cardfile, CharMap, Terminal, Recorder, Packager |
+| **Main** *(open by default)* | File Mgr, Control (`FUTURECP.CPL` inside), Print Mgr, Clipbrd, PIF Edit, Dr Watson, SysEdit, DOS Box |
+| **Accessories** | Write, Paint, Notepad (`Ctrl+G` + `&Gemini`), Calc (live `HEX/DEC/OCT/BIN`), Clock (`[XXXXK free]`), Calendar, Cardfile, CharMap, Terminal, Recorder, Packager |
 | **Games** | Minesweeper (`F9` X-Ray toggle), Solitaire |
 | **1992+ Lab** | `CUBE3D`, `PLASMA`, `SPYPRO`, `TIMETRVL`, `NEINSPEC`, `WASM16`, `ICONED`, `ASM16`, `CRTSHADE`, `PLAY92`, `GPFTEST`, `FONTDUAL` |
-| **Gemini 1992+** | `GEMINI92`, `WEB92`, `PING92`, `STORE92`, `AUTOFIX`, `BUGGY`, NotepadAI, `TASKBAR` (Virtual Desktops `[1][2][3][4]`), `THEME92`, `TASKPRO`, `MSGSPY92`, `LOUPE92`, `PORTVIEW` |
+| **Gemini 1992+** | `GEMINI92`, `WEB92`, `PING92`, `STORE92`, `AUTOFIX`, `BUGGY`, NotepadAI, `TASKBAR` (4 virtual desktops), `THEME92`, `TASKPRO`, `MSGSPY92`, `LOUPE92`, `PORTVIEW` |
 | **Future 3D** | `DOOM92`, `VOXEL92`, `TRACE92`, `RAY92`, `SAND92`, `SCENE92`, `FRACT92`, `PHYS92`, `LIFELAB`, `SSFIRE.SCR`, `SSMATRIX.SCR`, `SSLIFE.SCR` |
-| **Arcade & Dev** | `TETRIS92`, `SNAKE92`, `ASTRO92`, `PONG92`, `TRACK92` (4-ch OPL3 tracker), `MOD92` (`waveOut` synth), `SCOPE92` (20Hz phosphor scope), `FM92`, `CHIP8WIN`, `EMU6502`, `WINDEV92` (self-hosted C 6.0 IDE), `VBDESIGN` (VB1 Mini), `RESED92`, `HEXDIFF`, `SORT92` |
+| **Arcade & Dev** | `TETRIS92`, `SNAKE92`, `ASTRO92`, `PONG92`, `TRACK92`, `MOD92`, `SCOPE92`, `FM92`, `CHIP8WIN`, `EMU6502`, `WINDEV92`, `VBDESIGN`, `RESED92`, `HEXDIFF`, `SORT92` |
 
-### 5. Classic 1992 Source Modifications
+### Classic 1992 Source Modifications
 | Component | Change |
 |---|---|
 | `win31/core/shell/progman/PMCOMMAN.C` | Future Edition `ShellAbout` branding |
@@ -158,17 +285,18 @@ dosbox-x -conf dosbox-run-386.conf  # 386 Enhanced Mode
 | `win31/apps/calc/` (`SCIDRAW.C`, `SCIMAIN.C`, `SCIDISP.C`, `SCIMENU.C`) | Live recessed `HEX/DEC/OCT/BIN` readout strip + About credit |
 | `win31/apps/games/winmine/` (`MAIN.C`, `STRINGS.INC`) | `F9` X-Ray mine toggle (`[X-RAY]` title tag) + credit line |
 | `win31/apps/clock/CLOCK.C` | Live `[XXXXK free]` title readout |
-| `lab1992/futurecp.c` → `windows/SYSTEM/FUTURECP.CPL` | Native Control Panel `.CPL` DLL applet (`CPlApplet`) showing mode, res, mem, tasks, `NE2000 / HTTP` status, and quick-launch buttons |
+| `lab1992/futurecp.c` → `windows/SYSTEM/FUTURECP.CPL` | Native Control Panel `.CPL` DLL applet (`CPlApplet`) |
 
 ---
 
 ## Known Limits (Honest Notes)
-- **No X.509 CA chain verification in v1**: `tls92.c` validates X25519 key exchange, ChaCha20-Poly1305 AEAD tags, and RFC 8446 Server `Finished` HMAC-SHA256, but full X.509 root CA certificate chain validation and `CertificateVerify` signature verification are **not yet bundled** in 16-bit v1. Both `WEB92.EXE` and `GEMINI92.EXE` explicitly display `no-CA-verify` in their status bars.
-- **Win16 PRNG seeding**: On 16-bit Windows 3.1, `c92_rng_bytes()` mixes `GetTickCount()`, `inp(0x40)`, `GetCursorPos()`, far stack address, and `GetFreeSpace(0)` through a SHA-256 counter DRBG (adequate for a retro demo, not equivalent to hardware/OS CSPRNG entropy like `/dev/urandom`).
-- **192 KB HTML cap & live server HTML in `WEB92.EXE`**: Responses larger than 192 KB are truncated cleanly (`+trunc` in the status bar). `WEB92.EXE` does not execute JavaScript or render images: live `https://www.microsoft.com/en-us/` returns `HTTP 200` (with a literal `"Trace Id is missing"` line at the top of its non-JS HTML), and live `https://chatgpt.com/` returns `HTTP 200` from Cloudflare (`"ChatGPT: Chat, Work, Create & Code with AI"` server-rendered shell).
-- **`GEMINI92.EXE` dummy-key verification**: End-to-end headless tests verified live TLS 1.3 + `GetDOSEnvironment()` injection using a dummy 45-char key (receiving and parsing real `HTTP 400 / INVALID_ARGUMENT` JSON from `generativelanguage.googleapis.com:443`). Pass your own key at launch via `./START.SH` or the in-app `Set Key` dialog for live model completions.
-- **`VTDAPI.386`**: Not shipped in the source tree, so `timer=timer.drv` is commented out in `windows/SYSTEM.INI` for popup-free `WIN /3` boot (`SNDBLST2.DRV` waveOut and direct OPL3 `0x388/0x389` audio remain active).
-- **`S3FUT.DRV`**: Verified extensively at `800×600×256` in both Standard and Enhanced Mode; `640×480` / `1024×768` modes were not separately screenshot-tested. Uses software-blt `SRCCOPY`/pattern fills (fast inside DOSBox-X).
+- **Win16 PRNG seeding**: On 16-bit Windows 3.1, `c92_rng_bytes()` mixes `GetTickCount()`, `inp(0x40)`, `GetCursorPos()`, far stack address, and `GetFreeSpace(0)` through a SHA-256 counter DRBG (adequate for a retro showcase, not equivalent to hardware/OS CSPRNG entropy like `/dev/urandom`).
+- **X.509 root CA store & unbundled apps**: `ROOTS92.RES` bundles 3 root CAs (`ISRG Root X1`, `GTS Root R1`, `DigiCert Global Root G2`). `WEB92`, `GEMINI92`, `WINUPD92`, `WINDEV92`, and `NEINSPEC` bind `ROOTS92.RES` and enforce strict zero-trust X.509 v3 + `CertificateVerify`; older standalone demos that do not link `ROOTS92.RES` keep backward-compatible `tls92` defaults.
+- **CPU speed for Cloudflare X.509 (`chatgpt.com`)**: Under slow `core=normal cputype=386` (default `dosbox-run.conf`), Cloudflare can idle-timeout the TCP connection while 16-bit Win16 verifies P-384/RSA-4096 chains (~50s). Use `core=dynamic cputype=pentium_mmx` (already set in `dosbox-run-386.conf` / `./START.SH --386`) for fast sub-20s handshakes.
+- **Non-destructive companions**: `WIN95UI.EXE` and `WINFIL92.EXE` intentionally leave stock `USER.EXE` and `WINFILE.EXE` completely untouched so default boot remains 100% reliable.
+- **`GEMINI92.EXE` dummy-key verification**: End-to-end headless tests and screenshots verified live TLS 1.3 + `X.509 OK` + `GetDOSEnvironment()` injection using a transient 45-char dummy key (receiving and parsing real `HTTP 400 / INVALID_ARGUMENT` JSON from `generativelanguage.googleapis.com:443`, then deleting the temp batch file immediately). Pass your own key at launch via `./START.SH` or the in-app `Set Key` dialog for live model completions.
+- **`SNAPVXD.386` & `VTDAPI.386`**: Under `WIN /3 /N /B` with `Paging=off`, `_GetSysPageCount` hung post-init, so `SNAPVXD.ASM` reports `sysPg=0` while `_GetFreePageCount`, `_GetVMPgCount`, `CR3`, and `_CopyPageTable` run live. `VTDAPI.386` is not shipped in the source tree, so `timer=timer.drv` remains commented out in `windows/SYSTEM.INI` (`SNDBLST2.DRV` waveOut and direct OPL3 `0x388/0x389` audio remain active).
+- **`S3FUT.DRV`**: Verified extensively at `800×600×256` in both Standard and Enhanced Mode; `640×480` / `1024×768` modes were not separately screenshot-tested.
 - **Apple Silicon Parallels**: Parallels forces `arm64`—use DOSBox-X for genuine x86 Win16/Win386 execution.
 
 ---
@@ -179,6 +307,6 @@ dosbox-x -conf dosbox-run-386.conf  # 386 Enhanced Mode
 ./VERIFY.SH
 ```
 
-Checks all compiled OS/app/lab/Wave-2 `.EXE`, `.SCR`, `.CPL`, `.DRV`, `.386`, and `.GRP` files, validates `gemini_web.py` syntax, asserts zero `[serial]`/`serial1`/`serial2` in run configs, and runs headless **Standard Mode (`S3FUT.DRV`)** and **386 Enhanced Mode (`WIN386.EXE` + `LABVXD.386` + `PORTMON.386`)** boot tests.
+Checks all compiled OS/app/Wave 1–5 `.EXE`, `.SCR`, `.CPL`, `.DRV`, `.DLL` (`GL92.DLL`), all 5 Ring-0 `.386` VxDs (`LABVXD`, `PORTMON`, `SNAPVXD`, `CLKVXD`, `JAILVXD`), `.GRP` files, `lab1992/TEST_CSS.HTM`, bundled CA root DERs, `[386Enh]` VxD entries in `windows/SYSTEM.INI`, empty `load=`/`run=` in `windows/WIN.INI`, `gemini_web.py` syntax, zero `[serial]`/`serial1`/`serial2` in run configs, and runs headless **Standard Mode (`S3FUT.DRV`)** and **386 Enhanced Mode (`WIN386.EXE` + all 5 VxDs, `0` `INT 6` errors, `0` `LoadFail`)** boot tests.
 
 *This repository commits our authored build shims, modified 1992 source files, `lab1992/` suite, `gemini_web.py`, docs, and screenshots—keeping vendor/unedited binaries out of git history.*
