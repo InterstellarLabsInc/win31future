@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Web92 HTML5 + CSS3 Showcase</title>
+  <style>
+    :root {
+      --accent: #1d4ed8;
+      --accent-dark: #1e3a8a;
+      --surface: #f1f5f9;
+      --card-bg: #ffffff;
+      --border: #cbd5e1;
+      --ink: #0f172a;
+      --muted: #475569;
+      --ok: #166534;
+      --ok-bg: #dcfce7;
+      --bad: #dc2626;
+    }
+    body {
+      background-color: #e2e8f0;
+      color: var(--ink);
+      font-size: 13px;
+    }
+    header {
+      background-color: var(--accent-dark);
+      color: #ffffff;
+      padding: 10px 14px;
+      margin-bottom: 10px;
+      border-bottom: 3px solid #60a5fa;
+      display: flex;
+      justify-content: space-between;
+    }
+    .brand {
+      font-size: 16px;
+      font-weight: bold;
+      color: #ffffff;
+    }
+    nav {
+      display: flex;
+      gap: 10px;
+    }
+    nav a {
+      color: #dbeafe;
+      text-decoration: none;
+      font-weight: bold;
+    }
+    main {
+      max-width: 670px;
+      margin: 0 auto;
+    }
+    .hero {
+      background-color: #eff6ff;
+      border: 1px solid #93c5fd;
+      border-left: 4px solid var(--accent);
+      border-radius: 6px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .hero h1 {
+      color: var(--accent-dark);
+      margin-top: 0;
+      margin-bottom: 4px;
+    }
+    .center-note {
+      text-align: center;
+      color: var(--muted);
+      font-size: 11px;
+      margin: 6px 0;
+    }
+    .cards {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .card {
+      background-color: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .card-blue {
+      background-color: #dbeafe;
+      border: 1px solid #3b82f6;
+    }
+    .card-amber {
+      background-color: #fef3c7;
+      border: 1px solid #f59e0b;
+    }
+    .card-green {
+      background-color: var(--ok-bg);
+      border: 1px solid #22c55e;
+    }
+    .card h3 {
+      margin-top: 0;
+      margin-bottom: 4px;
+      color: var(--ink);
+    }
+    .card p {
+      margin: 2px 0;
+      font-size: 12px;
+    }
+    table {
+      width: 100%;
+      background-color: #ffffff;
+      border: 1px solid #94a3b8;
+      margin-bottom: 10px;
+    }
+    th {
+      background-color: var(--accent);
+      color: #ffffff;
+      padding: 5px 8px;
+      border: 1px solid #1e40af;
+    }
+    td {
+      padding: 4px 8px;
+      border: 1px solid #cbd5e1;
+    }
+    tr.alt {
+      background-color: var(--surface);
+    }
+    .spec-cls {
+      color: var(--bad);
+    }
+    #spec-check {
+      color: var(--ok);
+      font-weight: bold;
+    }
+    .imp-test {
+      color: #1e3a8a !important;
+      font-weight: bold;
+    }
+    .hidden-box {
+      display: none;
+    }
+    .btn-primary {
+      background-color: var(--accent);
+      color: #ffffff;
+      border: 1px solid var(--accent-dark);
+      padding: 4px 12px;
+    }
+    .form-row {
+      display: flex;
+      gap: 8px;
+      margin: 6px 0;
+    }
+    footer {
+      background-color: #1e293b;
+      color: #e2e8f0;
+      padding: 6px 12px;
+      margin-top: 8px;
+      text-align: center;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Web92 HTML5 &amp; CSS3</div>
+    <nav>
+      <a href="#cards">Cards</a>
+      <a href="#matrix">Table</a>
+      <a href="https://example.com/">Example &rarr;</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>16-Bit Windows 3.1 Meets Modern Web</h1>
+      <p>Parsed with <code>HTML5_92.OBJ</code> DOM &amp; styled by <code>CSS92.OBJ</code> cascade &mdash; <mark>zero proxy, pure ANSI C89</mark>, exact 256-color palette &copy; 1992/2026.</p>
+    </section>
+
+    <section id="cards" class="cards">
+      <div class="card card-blue">
+        <h3>DOM Tree</h3>
+        <p>Up to <strong>1,024 nodes</strong> in <code>GlobalAlloc</code> far memory with void &amp; auto-close rules.</p>
+      </div>
+      <div class="card card-amber">
+        <h3>CSS3 Engine</h3>
+        <p>Supports <code>:root</code> custom vars, specificity <em>(id, cls, tag)</em>, &amp; <code>!important</code>.</p>
+      </div>
+      <div class="card card-green">
+        <h3>Flex &amp; Grid</h3>
+        <p>Side-by-side rows with equal-height card stretching, gaps, &amp; centered containers.</p>
+      </div>
+    </section>
+
+    <blockquote>
+      "Running HTML5 semantic tags, CSS custom properties, and TLS 1.3 X.509 on a 1992 16-bit GUI &mdash; caf&eacute; quality!"
+    </blockquote>
+
+    <section id="matrix">
+      <table>
+        <thead>
+          <tr>
+            <th>Subsystem</th>
+            <th>Module</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>HTML5 Tokenizer</td>
+            <td><code>HTML5_92.OBJ</code></td>
+            <td>&#x2713; Active</td>
+          </tr>
+          <tr class="alt">
+            <td>CSS3 Cascade</td>
+            <td><code>CSS92.OBJ</code></td>
+            <td>&#x2713; Active</td>
+          </tr>
+          <tr>
+            <td>TLS 1.3 + X.509</td>
+            <td><code>TLS92.OBJ</code> / <code>X509_92.OBJ</code></td>
+            <td>&#x2713; Verified</td>
+          </tr>
+          <tr class="alt">
+            <td colspan="2">Raw Buffer Capacity (6 &times; 32 KB paged far memory)</td>
+            <td>192 KB</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <div class="form-row">
+      <input type="text" placeholder="Search 1992 Web..." style="width:200px;">
+      <button class="btn-primary">Go CSS</button>
+      <img src="logo.png" alt="Web92 Logo" width="110" height="24">
+    </div>
+
+    <div class="card" style="margin-top:6px;">
+      <p id="spec-check" class="spec-cls">Specificity OK: #id beats .class and element selector!</p>
+      <p class="imp-test" style="color:#dc2626;">!important OK: stylesheet !important beats inline color!</p>
+    </div>
+
+    <div class="hidden-box">SECRET_CLASS_HIDDEN_MUST_NOT_SHOW</div>
+    <div style="display:none;">SECRET_INLINE_HIDDEN_MUST_NOT_SHOW</div>
+    <script>var bad = "<div>SECRET_SCRIPT_MUST_NOT_SHOW</div>";</script>
+
+    <p class="center-note">Centered footer note &laquo; HTML5 &amp; CSS3 on Windows 3.1 &raquo;</p>
+  </main>
+
+  <footer>Web92 Showcase &mdash; TEST_CSS.HTM &copy; 1992-2026</footer>
+</body>
+</html>

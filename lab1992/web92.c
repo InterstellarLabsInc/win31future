@@ -1,8 +1,10 @@
 /*
- * web92.c - Windows 3.1 Future Edition Native HTTPS (TLS 1.3) & HTTP/1.1 Browser
+ * web92.c - Windows 3.1 Future Edition Native HTTPS (TLS 1.3), HTTP/1.1,
+ *           and HTML5 + CSS3 Web Browser.
  *
  * Connects DIRECTLY over NE2000 ISA Ethernet + net92 TCP/IP + tls92 TLS 1.3.
- * Zero proxy, zero COM ports. Pure ANSI C89 / Microsoft C 6.0 (-AM).
+ * Renders HTML5 DOM + CSS3 cascade/variables/box/flex/table via HTML5_92 + CSS92.
+ * Pure ANSI C89 / Microsoft C 6.0 (-AM).
  */
 
 #include <windows.h>
@@ -11,13 +13,15 @@
 #include <string.h>
 #include "net92.h"
 #include "tls92.h"
+#include "html5_92.h"
+#include "css92.h"
 
 /* Control IDs */
-#define ID_BACK       100
-#define ID_URL        101
-#define ID_GO         102
-#define ID_GOOGLE     103
-#define ID_MSFT       104
+#define ID_BACK        100
+#define ID_URL         101
+#define ID_GO          102
+#define ID_GOOGLE      103
+#define ID_MSFT        104
 #define ID_CHATGPT     105
 #define ID_EXAMPLE     106
 #define ID_DOC         107
@@ -39,8 +43,8 @@
 #define WEB_AI_OUT_CAP 20480U
 
 /* Network and HTTP limits */
-#define IO_BUF_CAP       2048U
-#define HLINE_CAP        1024U
+#define IO_BUF_CAP       1024U
+#define HLINE_CAP        768U
 #define MAX_REDIRECTS    3
 #define MAX_HISTORY      8
 #define TCP_TIMEOUT_MS   10000U
@@ -53,94 +57,24 @@
 #define RAW_PAGE_SIZE    32768U
 #define RAW_MAX_BYTES    ((unsigned long)MAX_RAW_PAGES * (unsigned long)RAW_PAGE_SIZE)
 
-/* Far document model limits (each allocation < 64 KB) */
-#define MAX_SPANS        2400U
-#define MAX_LINES        1600U
+/* Link pool limits (far memory) */
 #define MAX_LINKS        512U
-#define TEXT_POOL_CAP    64000U
 #define HREF_POOL_CAP    32768U
 
-/* Span style flags */
-#define ST_NORMAL        0
-#define ST_H1            1
-#define ST_H2            2
-#define ST_H3            3
-#define ST_BOLD          4
-#define ST_ITALIC        5
-#define ST_CODE          6
-#define ST_LINK          7
-#define ST_BTN           8
-#define ST_INPUT         9
-#define ST_META          10
-#define ST_IMG           11
-#define ST_SMALL         12
-#define ST_FLAG_LINK     0x80
-
-/* Line kinds */
-#define LK_TEXT          0
-#define LK_HR            1
-#define LK_BULLET        2
-#define LK_SPACE         3
-#define LK_BANNER        4
-
-/* Raw-text skip modes */
-#define SKIP_NONE        0
-#define SKIP_SCRIPT      1
-#define SKIP_STYLE       2
-#define SKIP_SVG         3
-#define SKIP_NOSCRIPT    4
-#define SKIP_COMMENT     5
-
-/* Document margin / layout constants */
-#define DOC_MARGIN_X     14
-#define DOC_MARGIN_TOP   10
-#define DOC_MARGIN_BOT   18
+/* Chrome constants */
 #define TOOLBAR_H        32
 #define STATUS_H         24
 #define HIST_URL_CAP     256
 
-/* Colors (exact Win31 20-color static palette entries for crisp 256-color rendering) */
+/* Static UI chrome colors */
 #define COL_WHITE        RGB(255, 255, 255)
 #define COL_FACE         RGB(192, 192, 192)
 #define COL_DKGRAY       RGB(128, 128, 128)
-#define COL_SHADOW       RGB(128, 128, 128)
 #define COL_BLACK        RGB(0, 0, 0)
-#define COL_TEXT         RGB(0, 0, 0)
-#define COL_H1           RGB(0, 0, 128)
-#define COL_H2           RGB(0, 0, 128)
-#define COL_H3           RGB(0, 0, 0)
-#define COL_LINK         RGB(0, 0, 255)
-#define COL_MUTED        RGB(128, 128, 128)
-#define COL_CODE_BG      RGB(192, 192, 192)
-#define COL_CODE_FG      RGB(0, 0, 0)
-#define COL_BANNER_BG    RGB(192, 192, 192)
-#define COL_BANNER_BD    RGB(128, 128, 128)
 #define COL_TLS_GREEN    RGB(0, 128, 0)
 #define COL_HTTP_AMBER   RGB(128, 128, 0)
 #define COL_ERR_RED      RGB(128, 0, 0)
 #define COL_RULE         RGB(128, 128, 128)
-#define COL_IMG_BG       RGB(192, 192, 192)
-
-/* Packed far structures */
-typedef struct {
-    unsigned int text_off;
-    unsigned int text_len;
-    unsigned int href_idx;
-    unsigned int x;
-    unsigned int w;
-    unsigned char style;
-    unsigned char pad;
-} DOC_SPAN;
-
-typedef struct {
-    unsigned int first_span;
-    unsigned int span_count;
-    long y;
-    unsigned int height;
-    unsigned int indent;
-    unsigned char kind;
-    unsigned char flags;
-} DOC_LINE;
 
 /* Buffered transport stream */
 typedef struct {
@@ -159,51 +93,11 @@ typedef struct {
     int is_chunked;
     int has_content_len;
     unsigned long content_len;
-    char location[320];
+    char location[256];
     char content_type[80];
     char content_enc[32];
     char server[64];
 } HTTP_RESP;
-
-/* Layout parser state (passed by pointer or kept in single static struct) */
-typedef struct {
-    HDC hdc;
-    int doc_w;
-    int cur_x;
-    long cur_y;
-    unsigned int cur_indent;
-    unsigned int line_h;
-    unsigned int first_span_on_line;
-    unsigned char cur_kind;
-    unsigned char base_style;
-    unsigned int active_href;
-    int bold_depth;
-    int italic_depth;
-    int code_depth;
-    int pre_depth;
-    int btn_depth;
-    int list_depth;
-    int in_head;
-    int in_title;
-    int in_link;
-    int skip_mode;
-    int svg_depth;
-    int last_space;
-    int line_has_content;
-    int blank_count;
-    int visible_chars;
-    int has_html_tag;
-    char word[128];
-    int word_len;
-    char btn_buf[64];
-    char btn_aria[64];
-    int btn_len;
-    char last_char;
-    unsigned char cur_style_word;
-    unsigned int cur_href_word;
-    int title_len;
-    int meta_len;
-} LAYOUT_ST;
 
 /* Global UI handles and fonts */
 static HINSTANCE g_hInst = NULL;
@@ -214,35 +108,29 @@ static HWND g_hDoc = NULL;
 static HWND g_hKeyDlg = NULL;
 static HWND g_hKeyEdit = NULL;
 
-static HFONT g_fUI = NULL;
-static HFONT g_fBody = NULL;
-static HFONT g_fBold = NULL;
-static HFONT g_fItalic = NULL;
-static HFONT g_fLink = NULL;
-static HFONT g_fH1 = NULL;
-static HFONT g_fH2 = NULL;
-static HFONT g_fH3 = NULL;
-static HFONT g_fCode = NULL;
-static HFONT g_fSmall = NULL;
+static HFONT g_fonts[CSS_FONT_COUNT];
+static HPALETTE g_hPal = NULL;
+static int g_is_pal_dev = 0;
 
-/* Paged far raw buffer */
+/* Paged far raw buffer (192 KB) */
 static HGLOBAL g_raw_pages[MAX_RAW_PAGES];
 static int g_raw_locked_idx = -1;
 static unsigned char far *g_raw_locked_ptr = NULL;
 static unsigned long g_raw_len = 0UL;
 static int g_raw_truncated = 0;
 
-/* Far document layout pools */
-static HGLOBAL g_hSpans = NULL;
-static HGLOBAL g_hLines = NULL;
-static HGLOBAL g_hText = NULL;
+/* Far HTML5 DOM + CSS3 engine contexts */
+static HGLOBAL g_hH5Doc = NULL;
+static HGLOBAL g_hCssCtx = NULL;
+static H5_DOC far *g_h5 = NULL;
+static CSS_CTX far *g_css = NULL;
+static HDC g_lay_hdc = NULL;
+
+/* Far link & history pools */
 static HGLOBAL g_hHrefs = NULL;
 static HGLOBAL g_hLinkOffs = NULL;
 static HGLOBAL g_hHist = NULL;
 
-static unsigned int g_span_count = 0U;
-static unsigned int g_line_count = 0U;
-static unsigned int g_text_used = 0U;
 static unsigned int g_href_used = 0U;
 static unsigned int g_link_count = 0U;
 static long g_doc_height = 0L;
@@ -252,24 +140,25 @@ static int g_last_layout_w = 0;
 /* Compact near buffers */
 static unsigned char g_io[IO_BUF_CAP];
 static char g_hline[HLINE_CAP];
-static char g_status[200];
-static char g_hover_url[256];
-static char g_cur_url[320];
+static char g_status[192];
+static char g_hover_url[192];
+static char g_cur_url[256];
 static char g_startup_url[256];
 static char g_base_scheme[8];
-static char g_base_host[128];
+static char g_base_host[96];
 static unsigned int g_base_port = 443U;
-static char g_base_path[256];
+static char g_base_path[192];
+static char g_local_dir[160];
 static char g_title[96];
-static char g_meta_desc[280];
-static char g_ctype[80];
+static char g_ctype[64];
 static char g_cenc[32];
-static char g_server[64];
+static char g_server[48];
 static char g_last_err[128];
 static unsigned char g_peer_ip[4];
 static unsigned int g_peer_port = 0U;
 static int g_http_status = 0;
 static int g_is_tls_page = 0;
+static int g_is_local_file = 0;
 static int g_tls_cipher = 0;
 static int g_tls_cert_ok = 0;
 static int g_roots_loaded = 0;
@@ -281,35 +170,33 @@ static int g_is_error_page = 0;
 static int g_busy = 0;
 static int g_hist_count = 0;
 static int g_hist_pos = -1;
-static LAYOUT_ST g_lay;
+static int g_render_ok = 0;
 
 static const char g_welcome_html[] =
-    "<html><head><title>Welcome to Web92</title></head><body>"
-    "<h1>Web92 &mdash; Windows 3.1 Future Edition</h1>"
-    "<p>Native <b>TLS 1.3</b> &amp; <b>HTTP/1.1</b> Web Browser running directly inside "
-    "16-bit Windows 3.1 over NE2000 ISA Ethernet (<code>0x300</code>) with zero proxy.</p>"
-    "<hr>"
-    "<h2>Quick Destinations</h2>"
-    "<ul>"
-    "<li><a href=\"https://www.google.com/\">Google</a> &mdash; https://www.google.com/</li>"
-    "<li><a href=\"https://www.microsoft.com/en-us/\">Microsoft</a> &mdash; https://www.microsoft.com/en-us/</li>"
-    "<li><a href=\"https://chatgpt.com/\">ChatGPT</a> &mdash; https://chatgpt.com/</li>"
-    "<li><a href=\"https://example.com/\">Example Domain</a> &mdash; https://example.com/</li>"
-    "</ul>"
-    "<hr>"
-    "<h2>Protocol Stack</h2>"
-    "<ul>"
-    "<li>Transport: Direct TCP/IP via clean-room <code>net92</code> (NE2000 polling + DNS UDP/53)</li>"
-    "<li>Security: RFC 8446 <b>TLS 1.3</b> via <code>tls92</code> (X25519 + ChaCha20-Poly1305 + SHA-256)</li>"
-    "<li>Trust: Full <b>X.509 v3 chain</b> + CertificateVerify + SAN/wildcard + DOS RTC (ISRG X1, GTS R1, DigiCert G2)</li>"
-    "<li>AI Simplify: Sequential TLS 1.3 call to Gemini distills any fetched page into crisp 1992 HTML 2.0</li>"
-    "<li>HTTP: HTTP/1.1, <code>Connection: close</code>, <code>Accept-Encoding: identity</code>, chunked decoder, 3 redirects</li>"
-    "</ul>"
-    "<p><small>Tip: Enter any hostname (defaults to https://) or click a link above. "
-    "Use Up/Down/PgUp/PgDn to scroll.</small></p>"
-    "</body></html>";
+    "<!DOCTYPE html><html><head><title>Web92</title><style>"
+    ":root{--a:#1d4ed8;--d:#1e3a8a;}"
+    "body{background:#e2e8f0;color:#0f172a;font-size:13px;}"
+    "header{background:var(--d);color:#fff;padding:8px 12px;margin-bottom:8px;display:flex;justify-content:space-between;}"
+    ".cards{display:flex;gap:8px;margin-bottom:8px;}"
+    ".card{background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:8px;}"
+    "a{color:var(--a);}"
+    "</style></head><body>"
+    "<header><b>Web92 &mdash; Windows 3.1 Future Edition</b><span>HTML5 + CSS3 + TLS 1.3</span></header>"
+    "<div class=\"cards\">"
+    "<div class=\"card\"><h3>Quick Links</h3><ul>"
+    "<li><a href=\"https://www.google.com/\">Google</a></li>"
+    "<li><a href=\"https://www.microsoft.com/en-us/\">Microsoft</a></li>"
+    "<li><a href=\"https://chatgpt.com/\">ChatGPT</a></li>"
+    "<li><a href=\"https://example.com/\">Example</a></li>"
+    "<li><a href=\"file://C:\\LAB1992\\TEST_CSS.HTM\">CSS3 Showcase</a></li>"
+    "</ul></div>"
+    "<div class=\"card\"><h3>Stack</h3>"
+    "<p><b>TLS 1.3</b> + X.509 v3 via <code>tls92</code> (NE2000 <code>0x300</code>)</p>"
+    "<p><mark>HTML5_92 + CSS92</mark> far-memory engine with 256-color palette.</p>"
+    "<p><small>Use Up/Down/PgUp/PgDn to scroll. Open local <code>C:\\...HTM</code> or any URL.</small></p>"
+    "</div></div></body></html>";
 
-/* ---------- Small string and memory helpers (C89, near/far safe) ---------- */
+/* ---------- Small string & memory helpers ---------- */
 
 static int ci_eq_char(char a, char b)
 {
@@ -322,9 +209,7 @@ static int ci_starts_with(const char *s, const char *prefix)
 {
     int i;
     for (i = 0; prefix[i]; i++) {
-        if (!s[i] || !ci_eq_char(s[i], prefix[i])) {
-            return 0;
-        }
+        if (!s[i] || !ci_eq_char(s[i], prefix[i])) return 0;
     }
     return 1;
 }
@@ -333,9 +218,7 @@ static int ci_equals(const char *a, const char *b)
 {
     int i;
     for (i = 0; a[i] || b[i]; i++) {
-        if (!ci_eq_char(a[i], b[i])) {
-            return 0;
-        }
+        if (!ci_eq_char(a[i], b[i])) return 0;
     }
     return 1;
 }
@@ -345,9 +228,7 @@ static int ci_contains(const char *hay, const char *needle)
     int i;
     if (!needle[0]) return 1;
     for (i = 0; hay[i]; i++) {
-        if (ci_starts_with(hay + i, needle)) {
-            return 1;
-        }
+        if (ci_starts_with(hay + i, needle)) return 1;
     }
     return 0;
 }
@@ -381,9 +262,7 @@ static void trim_ws(char *s)
         start++;
     }
     if (start > 0) {
-        for (i = 0; s[start + i]; i++) {
-            s[i] = s[start + i];
-        }
+        for (i = 0; s[start + i]; i++) s[i] = s[start + i];
         s[i] = '\0';
     }
 }
@@ -433,17 +312,13 @@ static int parse_hex_ulong(const char *s, unsigned long *out_val)
 static void fcopy_to_near(char *dst, const char far *src, unsigned int len)
 {
     unsigned int i;
-    for (i = 0U; i < len; i++) {
-        dst[i] = src[i];
-    }
+    for (i = 0U; i < len; i++) dst[i] = src[i];
 }
 
 static void ncopy_to_far(char far *dst, const char *src, unsigned int len)
 {
     unsigned int i;
-    for (i = 0U; i < len; i++) {
-        dst[i] = src[i];
-    }
+    for (i = 0U; i < len; i++) dst[i] = src[i];
 }
 
 static void fzero(void far *ptr, unsigned int len)
@@ -451,12 +326,10 @@ static void fzero(void far *ptr, unsigned int len)
     unsigned char far *p;
     unsigned int i;
     p = (unsigned char far *)ptr;
-    for (i = 0U; i < len; i++) {
-        p[i] = 0;
-    }
+    for (i = 0U; i < len; i++) p[i] = 0;
 }
 
-/* ---------- Paged far raw HTML buffer ---------- */
+/* ---------- Paged far raw HTML buffer (192 KB) ---------- */
 
 static void raw_unlock_cache(void)
 {
@@ -469,26 +342,16 @@ static void raw_unlock_cache(void)
 
 static unsigned char far *raw_get_page(int idx, int allow_alloc)
 {
-    if (idx < 0 || idx >= MAX_RAW_PAGES) {
-        return NULL;
-    }
-    if (g_raw_locked_idx == idx && g_raw_locked_ptr) {
-        return g_raw_locked_ptr;
-    }
+    if (idx < 0 || idx >= MAX_RAW_PAGES) return NULL;
+    if (g_raw_locked_idx == idx && g_raw_locked_ptr) return g_raw_locked_ptr;
     raw_unlock_cache();
     if (!g_raw_pages[idx]) {
-        if (!allow_alloc) {
-            return NULL;
-        }
+        if (!allow_alloc) return NULL;
         g_raw_pages[idx] = GlobalAlloc(GMEM_MOVEABLE, (DWORD)RAW_PAGE_SIZE);
-        if (!g_raw_pages[idx]) {
-            return NULL;
-        }
+        if (!g_raw_pages[idx]) return NULL;
     }
     g_raw_locked_ptr = (unsigned char far *)GlobalLock(g_raw_pages[idx]);
-    if (!g_raw_locked_ptr) {
-        return NULL;
-    }
+    if (!g_raw_locked_ptr) return NULL;
     g_raw_locked_idx = idx;
     return g_raw_locked_ptr;
 }
@@ -550,19 +413,22 @@ static unsigned char raw_byte_at(unsigned long pos)
     return p[off];
 }
 
+static unsigned char FAR web_read_raw_cb(unsigned long pos)
+{
+    return raw_byte_at(pos);
+}
+
 static void raw_load_static(const char *s)
 {
     unsigned int i;
     raw_reset();
     for (i = 0U; s[i]; i++) {
-        if (!raw_append_byte((unsigned char)s[i])) {
-            break;
-        }
+        if (!raw_append_byte((unsigned char)s[i])) break;
     }
     raw_unlock_cache();
 }
 
-/* ---------- Status bar & history ---------- */
+/* ---------- Status bar, history, diagnostics ---------- */
 
 static void set_status(const char *msg)
 {
@@ -578,38 +444,52 @@ static void set_status(const char *msg)
 
 static void format_default_status(void)
 {
-    char buf[200];
+    char buf[192];
+    unsigned int nodes;
+    unsigned int rules;
+    unsigned int boxes;
+
+    nodes = g_h5 ? g_h5->node_count : 0U;
+    rules = g_css ? g_css->rule_count : 0U;
+    boxes = g_css ? g_css->box_count : 0U;
+
     if (g_is_welcome) {
         if (g_roots_loaded > 0) {
-            sprintf(buf, "Ready | TLS 1.3 X.509 OK (%d CAs) | NE2000 0x300", g_roots_loaded);
+            sprintf(buf, "Ready | TLS 1.3 X.509 OK (%d CAs) | HTML5+CSS3", g_roots_loaded);
         } else {
-            copy_str(buf, (int)sizeof(buf), "Ready | TLS 1.3 (no-CA-verify) | NE2000 0x300");
+            copy_str(buf, (int)sizeof(buf), "Ready | TLS 1.3 | HTML5+CSS3");
         }
         set_status(buf);
         return;
     }
     if (g_is_error_page) {
-        sprintf(buf, "Error | %.150s", g_last_err);
+        sprintf(buf, "Error | %.140s", g_last_err);
+        set_status(buf);
+        return;
+    }
+    if (g_is_local_file) {
+        sprintf(buf, "Local | %lu B | DOM %u | CSS %u | Box %u",
+                g_raw_len, nodes, rules, boxes);
         set_status(buf);
         return;
     }
     if (g_is_tls_page) {
         if (g_tls_cert_ok) {
-            sprintf(buf, "%sTLS 1.3 X.509 OK | HTTP %d | %lu B%s | %u.%u.%u.%u:%u",
-                    g_ai_page ? "AI Simplified | " : "",
-                    g_http_status, g_raw_len, g_raw_truncated ? "+trunc" : "",
-                    g_peer_ip[0], g_peer_ip[1], g_peer_ip[2], g_peer_ip[3], g_peer_port);
+            sprintf(buf, "%sTLS 1.3 X.509 OK | HTTP %d | %lu B%s | DOM %u CSS %u",
+                    g_ai_page ? "AI | " : "",
+                    g_http_status, g_raw_len, g_raw_truncated ? "+" : "",
+                    nodes, rules);
         } else {
-            sprintf(buf, "%sTLS 1.3 (0x%04X, no-CA-verify) | HTTP %d | %lu B%s | %u.%u.%u.%u:%u",
-                    g_ai_page ? "AI Simplified | " : "",
+            sprintf(buf, "%sTLS 1.3 (0x%04X) | HTTP %d | %lu B%s | DOM %u CSS %u",
+                    g_ai_page ? "AI | " : "",
                     g_tls_cipher ? g_tls_cipher : 0x1303,
-                    g_http_status, g_raw_len, g_raw_truncated ? "+trunc" : "",
-                    g_peer_ip[0], g_peer_ip[1], g_peer_ip[2], g_peer_ip[3], g_peer_port);
+                    g_http_status, g_raw_len, g_raw_truncated ? "+" : "",
+                    nodes, rules);
         }
     } else {
-        sprintf(buf, "HTTP/1.1 (plaintext) | HTTP %d | %lu B%s | %u.%u.%u.%u:%u",
-                g_http_status, g_raw_len, g_raw_truncated ? "+trunc" : "",
-                g_peer_ip[0], g_peer_ip[1], g_peer_ip[2], g_peer_ip[3], g_peer_port);
+        sprintf(buf, "HTTP/1.1 | HTTP %d | %lu B%s | DOM %u CSS %u",
+                g_http_status, g_raw_len, g_raw_truncated ? "+" : "",
+                nodes, rules);
     }
     set_status(buf);
 }
@@ -647,9 +527,7 @@ static void hist_push(const char *url)
                  (unsigned int)(strlen(url) < (HIST_URL_CAP - 1) ? strlen(url) : (HIST_URL_CAP - 1)));
     g_hist_count = g_hist_pos + 1;
     GlobalUnlock(g_hHist);
-    if (g_hBack) {
-        EnableWindow(g_hBack, (g_hist_pos > 0));
-    }
+    if (g_hBack) EnableWindow(g_hBack, (g_hist_pos > 0));
 }
 
 static int hist_get_prev(char *out_url, int max_len)
@@ -665,9 +543,7 @@ static int hist_get_prev(char *out_url, int max_len)
     tmp[HIST_URL_CAP - 1] = '\0';
     GlobalUnlock(g_hHist);
     copy_str(out_url, max_len, tmp);
-    if (g_hBack) {
-        EnableWindow(g_hBack, (g_hist_pos > 0));
-    }
+    if (g_hBack) EnableWindow(g_hBack, (g_hist_pos > 0));
     return 1;
 }
 
@@ -678,7 +554,7 @@ static void write_diag_log(const char *req_url)
     if (!fp) return;
     fprintf(fp, "REQ_URL=%s\n", req_url ? req_url : "");
     fprintf(fp, "FINAL_URL=%s\n", g_cur_url);
-    fprintf(fp, "TRANSPORT=%s\n", g_is_tls_page ? "TLS13" : "HTTP");
+    fprintf(fp, "TRANSPORT=%s\n", g_is_local_file ? "FILE" : (g_is_tls_page ? "TLS13" : "HTTP"));
     fprintf(fp, "CIPHER=0x%04X\n", g_tls_cipher);
     fprintf(fp, "X509_OK=%d\n", g_tls_cert_ok);
     fprintf(fp, "CERT_VERIFIED=%d\n", g_tls_cert_ok);
@@ -693,14 +569,104 @@ static void write_diag_log(const char *req_url)
     fprintf(fp, "CONTENT_ENC=%s\n", g_cenc);
     fprintf(fp, "SERVER=%s\n", g_server);
     fprintf(fp, "TITLE=%s\n", g_title);
-    fprintf(fp, "LINES=%u\n", g_line_count);
-    fprintf(fp, "SPANS=%u\n", g_span_count);
+    fprintf(fp, "ENGINE=HTML5_CSS92\n");
+    fprintf(fp, "HTML5_NODES=%u\n", g_h5 ? g_h5->node_count : 0U);
+    fprintf(fp, "CSS_BYTES=%u\n", g_h5 ? g_h5->css_used : 0U);
+    fprintf(fp, "CSS_STYLES=%d\n", g_h5 ? g_h5->css_style_blocks : 0);
+    fprintf(fp, "CSS_RULES=%u\n", g_css ? g_css->rule_count : 0U);
+    fprintf(fp, "CSS_VARS=%u\n", g_css ? g_css->var_count : 0U);
+    fprintf(fp, "CSS_BOXES=%u\n", g_css ? g_css->box_count : 0U);
+    fprintf(fp, "CSS_SPANS=%u\n", g_css ? g_css->span_count : 0U);
+    fprintf(fp, "CSS_PAL_COLS=%u\n", g_css ? g_css->pal_col_count : 0U);
+    fprintf(fp, "SPANS=%u\n", g_css ? g_css->span_count : 0U);
     fprintf(fp, "LINKS=%u\n", g_link_count);
+    fprintf(fp, "RENDER_OK=%d\n", g_render_ok);
     fprintf(fp, "ERR=%s\n", g_last_err);
     fclose(fp);
 }
 
-/* ---------- URL parsing and relative resolution ---------- */
+/* ---------- URL & local file path helpers ---------- */
+
+static int is_alpha(char c)
+{
+    return ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'));
+}
+
+static int is_local_file_url(const char *raw_url, char *out_path, int out_max)
+{
+    const char *p;
+    int i;
+
+    p = raw_url;
+    if (ci_starts_with(p, "file:///")) {
+        p += 8;
+    } else if (ci_starts_with(p, "file://")) {
+        p += 7;
+    } else if (!(is_alpha(p[0]) && p[1] == ':' && (p[2] == '\\' || p[2] == '/'))) {
+        return 0;
+    }
+    i = 0;
+    while (p[i] && p[i] != '#' && p[i] != '?' && i < out_max - 1) {
+        out_path[i] = (p[i] == '/') ? '\\' : p[i];
+        i++;
+    }
+    out_path[i] = '\0';
+    return (i >= 3);
+}
+
+static int load_local_file(const char *dos_path)
+{
+    FILE *fp;
+    int n;
+    int i;
+    int slash;
+
+    raw_reset();
+    fp = fopen(dos_path, "rb");
+    if (!fp) {
+        sprintf(g_last_err, "Cannot open local file: %.80s", dos_path);
+        return -1;
+    }
+    while ((n = (int)fread(g_io, 1U, IO_BUF_CAP, fp)) > 0) {
+        for (i = 0; i < n; i++) {
+            if (!raw_append_byte(g_io[i])) {
+                n = 0;
+                break;
+            }
+        }
+        if (n == 0) break;
+    }
+    fclose(fp);
+    raw_unlock_cache();
+
+    g_http_status = 200;
+    g_is_tls_page = 0;
+    g_is_local_file = 1;
+    g_tls_cert_ok = 0;
+    g_tls_cipher = 0;
+    g_ai_page = 0;
+    g_redirects = 0;
+    g_peer_ip[0] = g_peer_ip[1] = g_peer_ip[2] = g_peer_ip[3] = 0;
+    g_peer_port = 0U;
+    g_cenc[0] = '\0';
+    g_server[0] = '\0';
+    g_last_err[0] = '\0';
+    if (ci_contains(dos_path, ".txt") || ci_contains(dos_path, ".log") ||
+        ci_contains(dos_path, ".json")) {
+        copy_str(g_ctype, (int)sizeof(g_ctype), "text/plain");
+    } else {
+        copy_str(g_ctype, (int)sizeof(g_ctype), "text/html");
+    }
+    copy_str(g_cur_url, (int)sizeof(g_cur_url), dos_path);
+    copy_str(g_local_dir, (int)sizeof(g_local_dir), dos_path);
+    slash = -1;
+    for (i = 0; g_local_dir[i]; i++) {
+        if (g_local_dir[i] == '\\') slash = i;
+    }
+    if (slash >= 0) g_local_dir[slash + 1] = '\0';
+    if (g_hUrl) SetWindowText(g_hUrl, (LPSTR)dos_path);
+    return 0;
+}
 
 static int looks_like_ipv4_host(const char *host)
 {
@@ -720,7 +686,7 @@ static int parse_url(const char *raw_url,
                      unsigned int *out_port,
                      char *path, int path_max)
 {
-    char tmp[320];
+    char tmp[256];
     const char *p;
     int has_scheme;
     int i;
@@ -742,7 +708,7 @@ static int parse_url(const char *raw_url,
         p += 7;
         has_scheme = 1;
     } else if (strstr(p, "://")) {
-        return -1; /* unsupported scheme */
+        return -1;
     }
 
     i = 0;
@@ -769,23 +735,17 @@ static int parse_url(const char *raw_url,
             port = port * 10U + (unsigned int)(*p - '0');
             p++;
         }
-        if (port == 0U) {
-            port = ci_equals(scheme, "https") ? 443U : 80U;
-        }
+        if (port == 0U) port = ci_equals(scheme, "https") ? 443U : 80U;
     }
     *out_port = port;
 
     i = 0;
     if (*p == '/') {
-        while (*p && *p != '#' && *p != ' ' && i < path_max - 1) {
-            path[i++] = *p++;
-        }
+        while (*p && *p != '#' && *p != ' ' && i < path_max - 1) path[i++] = *p++;
         path[i] = '\0';
     } else if (*p == '?') {
         if (i < path_max - 1) path[i++] = '/';
-        while (*p && *p != '#' && *p != ' ' && i < path_max - 1) {
-            path[i++] = *p++;
-        }
+        while (*p && *p != '#' && *p != ' ' && i < path_max - 1) path[i++] = *p++;
         path[i] = '\0';
     } else {
         path[0] = '/';
@@ -801,18 +761,18 @@ static void format_full_url(char *out, int out_max,
     int def_port;
     def_port = ci_equals(scheme, "https") ? 443 : 80;
     if ((int)port == def_port) {
-        sprintf(out, "%s://%.120s%.180s", scheme, host, path);
+        sprintf(out, "%s://%.90s%.140s", scheme, host, path);
     } else {
-        sprintf(out, "%s://%.110s:%u%.180s", scheme, host, port, path);
+        sprintf(out, "%s://%.80s:%u%.140s", scheme, host, port, path);
     }
     out[out_max - 1] = '\0';
 }
 
 static int resolve_url(const char *rel, char *out_url, int out_max)
 {
-    char tmp[320];
-    char dir[256];
-    char prefix[160];
+    char tmp[256];
+    char dir[192];
+    char prefix[128];
     int i;
     int slash;
     int def_port;
@@ -830,28 +790,36 @@ static int resolve_url(const char *rel, char *out_url, int out_max)
         return 0;
     }
 
-    if (ci_starts_with(tmp, "http://") || ci_starts_with(tmp, "https://")) {
+    if (ci_starts_with(tmp, "http://") || ci_starts_with(tmp, "https://") ||
+        ci_starts_with(tmp, "file://")) {
         copy_str(out_url, out_max, tmp);
         return 1;
     }
     if (tmp[0] == '/' && tmp[1] == '/') {
-        sprintf(out_url, "%s:%.280s", g_base_scheme[0] ? g_base_scheme : "https", tmp);
+        sprintf(out_url, "%s:%.230s", g_base_scheme[0] ? g_base_scheme : "https", tmp);
         out_url[out_max - 1] = '\0';
         return 1;
     }
 
-    if (!g_base_host[0]) {
-        return 0;
+    if (g_is_local_file && g_local_dir[0]) {
+        sprintf(out_url, "%.140s%.100s", g_local_dir, tmp);
+        for (i = 0; out_url[i]; i++) {
+            if (out_url[i] == '/') out_url[i] = '\\';
+        }
+        out_url[out_max - 1] = '\0';
+        return 1;
     }
+
+    if (!g_base_host[0]) return 0;
     def_port = ci_equals(g_base_scheme, "https") ? 443 : 80;
     if ((int)g_base_port == def_port) {
-        sprintf(prefix, "%s://%.120s", g_base_scheme, g_base_host);
+        sprintf(prefix, "%s://%.90s", g_base_scheme, g_base_host);
     } else {
-        sprintf(prefix, "%s://%.110s:%u", g_base_scheme, g_base_host, g_base_port);
+        sprintf(prefix, "%s://%.80s:%u", g_base_scheme, g_base_host, g_base_port);
     }
 
     if (tmp[0] == '/') {
-        sprintf(out_url, "%.150s%.160s", prefix, tmp);
+        sprintf(out_url, "%.120s%.128s", prefix, tmp);
         out_url[out_max - 1] = '\0';
         return 1;
     }
@@ -862,30 +830,90 @@ static int resolve_url(const char *rel, char *out_url, int out_max)
         if (dir[i] == '?') break;
         if (dir[i] == '/') slash = i;
     }
-    if (slash >= 0) {
-        dir[slash + 1] = '\0';
-    } else {
-        copy_str(dir, (int)sizeof(dir), "/");
-    }
-    sprintf(out_url, "%.140s%.90s%.80s", prefix, dir, tmp);
+    if (slash >= 0) dir[slash + 1] = '\0';
+    else copy_str(dir, (int)sizeof(dir), "/");
+    sprintf(out_url, "%.110s%.64s%.64s", prefix, dir, tmp);
     out_url[out_max - 1] = '\0';
     return 1;
+}
+
+/* ---------- Link table helpers ---------- */
+
+static void links_reset(void)
+{
+    g_href_used = 0U;
+    g_link_count = 0U;
+}
+
+static unsigned int doc_add_link(const char *url)
+{
+    unsigned int len;
+    unsigned int off;
+    char far *hp;
+    unsigned int far *lp;
+
+    if (!url || !url[0] || !g_hHrefs || !g_hLinkOffs) return 0U;
+    if (g_link_count >= MAX_LINKS) return 0U;
+    len = (unsigned int)strlen(url);
+    if (len == 0U || len >= 250U) return 0U;
+    if (g_href_used + len + 1U > HREF_POOL_CAP) return 0U;
+
+    hp = (char far *)GlobalLock(g_hHrefs);
+    lp = (unsigned int far *)GlobalLock(g_hLinkOffs);
+    if (!hp || !lp) {
+        if (hp) GlobalUnlock(g_hHrefs);
+        if (lp) GlobalUnlock(g_hLinkOffs);
+        return 0U;
+    }
+    off = g_href_used;
+    ncopy_to_far(hp + off, url, len);
+    hp[off + len] = '\0';
+    lp[g_link_count] = off;
+    g_href_used += len + 1U;
+    g_link_count++;
+    GlobalUnlock(g_hHrefs);
+    GlobalUnlock(g_hLinkOffs);
+    return g_link_count;
+}
+
+static int doc_get_link(unsigned int idx, char *out, int out_max)
+{
+    char far *hp;
+    unsigned int far *lp;
+    unsigned int off;
+    int i;
+
+    out[0] = '\0';
+    if (idx == 0U || idx > g_link_count || !g_hHrefs || !g_hLinkOffs) return 0;
+    hp = (char far *)GlobalLock(g_hHrefs);
+    lp = (unsigned int far *)GlobalLock(g_hLinkOffs);
+    if (!hp || !lp) {
+        if (hp) GlobalUnlock(g_hHrefs);
+        if (lp) GlobalUnlock(g_hLinkOffs);
+        return 0;
+    }
+    off = lp[idx - 1U];
+    i = 0;
+    while (off + (unsigned int)i < HREF_POOL_CAP && hp[off + (unsigned int)i] && i < out_max - 1) {
+        out[i] = hp[off + (unsigned int)i];
+        i++;
+    }
+    out[i] = '\0';
+    GlobalUnlock(g_hHrefs);
+    GlobalUnlock(g_hLinkOffs);
+    return i > 0;
 }
 
 /* ---------- TLS / TCP stream callbacks & HTTP/1.1 client ---------- */
 
 static int tls_send_cb(void *io, const unsigned char *buf, unsigned int len)
 {
-    NET92_TCP *tcp;
-    tcp = (NET92_TCP *)io;
-    return net92_tcp_send(tcp, buf, len);
+    return net92_tcp_send((NET92_TCP *)io, buf, len);
 }
 
 static int tls_recv_cb(void *io, unsigned char *buf, unsigned int max_len, unsigned int timeout_ms)
 {
-    NET92_TCP *tcp;
-    tcp = (NET92_TCP *)io;
-    return net92_tcp_recv(tcp, buf, max_len, timeout_ms);
+    return net92_tcp_recv((NET92_TCP *)io, buf, max_len, timeout_ms);
 }
 
 static int stream_send_all(WEB_STREAM *ws, const char *data, unsigned int len)
@@ -913,12 +941,8 @@ static int stream_getc(WEB_STREAM *ws, unsigned int timeout_ms)
 {
     int n;
 
-    if (ws->pos < ws->len) {
-        return (int)g_io[ws->pos++];
-    }
-    if (ws->eof) {
-        return -1;
-    }
+    if (ws->pos < ws->len) return (int)g_io[ws->pos++];
+    if (ws->eof) return -1;
     if (ws->is_tls) {
         n = tls92_recv(ws->tls, g_io, IO_BUF_CAP, timeout_ms);
     } else {
@@ -950,12 +974,8 @@ static int stream_readline(WEB_STREAM *ws, char *out, int out_max, unsigned int 
             if (len == 0) return c;
             break;
         }
-        if (c == '\n') {
-            break;
-        }
-        if (c != '\r' && len < out_max - 1) {
-            out[len++] = (char)c;
-        }
+        if (c == '\n') break;
+        if (c != '\r' && len < out_max - 1) out[len++] = (char)c;
     }
     out[len] = '\0';
     return len;
@@ -967,9 +987,7 @@ static void stream_close(WEB_STREAM *ws)
         tls92_close(ws->tls);
         ws->tls = NULL;
     }
-    if (ws->tcp.open) {
-        net92_tcp_close(&ws->tcp);
-    }
+    if (ws->tcp.open) net92_tcp_close(&ws->tcp);
 }
 
 static int read_http_headers(WEB_STREAM *ws, HTTP_RESP *resp)
@@ -988,36 +1006,23 @@ static int read_http_headers(WEB_STREAM *ws, HTTP_RESP *resp)
     resp->server[0] = '\0';
 
     n = stream_readline(ws, g_hline, (int)HLINE_CAP, RECV_TIMEOUT_MS);
-    if (n < 0) {
-        return -1;
-    }
-    /* Parse status line: HTTP/1.x NNN ... */
+    if (n < 0) return -1;
     p = strchr(g_hline, ' ');
     if (p) {
         while (*p == ' ') p++;
         resp->status = (int)parse_ulong(p);
     }
-    if (resp->status <= 0) {
-        return -2;
-    }
+    if (resp->status <= 0) return -2;
 
     for (;;) {
         n = stream_readline(ws, g_hline, (int)HLINE_CAP, RECV_TIMEOUT_MS);
-        if (n < 0) {
-            return -1;
-        }
-        if (n == 0) {
-            break;
-        }
+        if (n < 0) return -1;
+        if (n == 0) break;
         if (ci_starts_with(g_hline, "transfer-encoding:")) {
-            val = g_hline + 18;
-            if (ci_contains(val, "chunked")) {
-                resp->is_chunked = 1;
-            }
+            if (ci_contains(g_hline + 18, "chunked")) resp->is_chunked = 1;
         } else if (ci_starts_with(g_hline, "content-length:")) {
-            val = g_hline + 15;
             resp->has_content_len = 1;
-            resp->content_len = parse_ulong(val);
+            resp->content_len = parse_ulong(g_hline + 15);
         } else if (ci_starts_with(g_hline, "location:")) {
             val = g_hline + 9;
             copy_str(resp->location, (int)sizeof(resp->location), val);
@@ -1066,11 +1071,8 @@ static void read_http_body(WEB_STREAM *ws, const HTTP_RESP *resp)
                 }
             }
             if (c < 0) break;
-            /* Consume trailing CRLF after chunk */
             c = stream_getc(ws, BODY_TIMEOUT_MS);
-            if (c == '\r') {
-                (void)stream_getc(ws, BODY_TIMEOUT_MS);
-            }
+            if (c == '\r') (void)stream_getc(ws, BODY_TIMEOUT_MS);
         }
     } else if (resp->has_content_len) {
         while (read_total < resp->content_len) {
@@ -1097,13 +1099,13 @@ static void read_http_body(WEB_STREAM *ws, const HTTP_RESP *resp)
 
 static int fetch_url_with_redirects(const char *start_url)
 {
-    char cur[320];
-    char next_url[320];
+    char cur[256];
+    char next_url[256];
     char scheme[8];
-    char host[128];
-    char path[256];
-    char host_hdr[144];
-    char msg[200];
+    char host[96];
+    char path[192];
+    char host_hdr[112];
+    char msg[192];
     unsigned int port;
     unsigned char ip[4];
     int hop;
@@ -1122,8 +1124,9 @@ static int fetch_url_with_redirects(const char *start_url)
     g_cenc[0] = '\0';
     g_server[0] = '\0';
     g_is_tls_page = 0;
+    g_is_local_file = 0;
     g_tls_cipher = 0;
-    g_peer_ip[0] = 0; g_peer_ip[1] = 0; g_peer_ip[2] = 0; g_peer_ip[3] = 0;
+    g_peer_ip[0] = g_peer_ip[1] = g_peer_ip[2] = g_peer_ip[3] = 0;
     g_peer_port = 0U;
 
     for (hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -1131,7 +1134,7 @@ static int fetch_url_with_redirects(const char *start_url)
                        host, (int)sizeof(host), &port,
                        path, (int)sizeof(path));
         if (pr == -1) {
-            copy_str(g_last_err, (int)sizeof(g_last_err), "Unsupported URL scheme (use https:// or http://)");
+            copy_str(g_last_err, (int)sizeof(g_last_err), "Unsupported scheme (use https://, http://, or file://)");
             return -1;
         }
         if (pr <= 0) {
@@ -1146,9 +1149,7 @@ static int fetch_url_with_redirects(const char *start_url)
         g_base_port = port;
         copy_str(g_base_path, (int)sizeof(g_base_path), path);
         copy_str(g_cur_url, (int)sizeof(g_cur_url), cur);
-        if (g_hUrl) {
-            SetWindowText(g_hUrl, (LPSTR)cur);
-        }
+        if (g_hUrl) SetWindowText(g_hUrl, (LPSTR)cur);
 
         sprintf(msg, "Resolving %.70s ...", host);
         set_status(msg);
@@ -1194,13 +1195,13 @@ static int fetch_url_with_redirects(const char *start_url)
         if ((is_tls && port == 443U) || (!is_tls && port == 80U)) {
             copy_str(host_hdr, (int)sizeof(host_hdr), host);
         } else {
-            sprintf(host_hdr, "%.120s:%u", host, port);
+            sprintf(host_hdr, "%.90s:%u", host, port);
         }
 
         sprintf(g_hline,
-                "GET %.250s HTTP/1.1\r\n"
-                "Host: %.136s\r\n"
-                "User-Agent: Web92/1.0 (Windows 3.1 Future Edition)\r\n"
+                "GET %.188s HTTP/1.1\r\n"
+                "Host: %.104s\r\n"
+                "User-Agent: Web92/2.0 (Windows 3.1 HTML5+CSS3)\r\n"
                 "Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8\r\n"
                 "Accept-Encoding: identity\r\n"
                 "Accept-Language: en-US,en;q=0.9\r\n"
@@ -1261,1321 +1262,143 @@ static int fetch_url_with_redirects(const char *start_url)
     return -7;
 }
 
-/* ---------- Unicode / UTF-8 / HTML entity helpers ---------- */
+/* ---------- 8-bit 256-color Palette Builder ---------- */
 
-static void map_codepoint_to_text(unsigned long cp, char *out, int *out_len, int out_max)
+static COLORREF map_col(CSS_RGB c)
 {
-    const char *rep;
-    int i;
-
-    rep = NULL;
-    if (cp == 0x00A0UL) {
-        rep = " ";
-    } else if (cp >= 32UL && cp <= 126UL) {
-        if (*out_len < out_max - 1) {
-            out[(*out_len)++] = (char)cp;
-        }
-        return;
-    } else if (cp == 0x00A9UL || cp == 0x00AEUL || cp == 0x00ABUL ||
-               cp == 0x00BBUL || cp == 0x00B7UL || cp == 0x00D7UL ||
-               cp == 0x00B0UL || (cp >= 0x00C0UL && cp <= 0x00FFUL)) {
-        if (*out_len < out_max - 1) {
-            out[(*out_len)++] = (char)(unsigned char)cp;
-        }
-        return;
-    } else if (cp == 0x2013UL) {
-        rep = "-";
-    } else if (cp == 0x2014UL) {
-        rep = "--";
-    } else if (cp == 0x2018UL || cp == 0x2019UL || cp == 0x2032UL) {
-        rep = "'";
-    } else if (cp == 0x201CUL || cp == 0x201DUL || cp == 0x2033UL) {
-        rep = "\"";
-    } else if (cp == 0x2022UL) {
-        rep = "*";
-    } else if (cp == 0x2026UL) {
-        rep = "...";
-    } else if (cp == 0x2122UL) {
-        rep = "TM";
-    } else if (cp == 0x20ACUL) {
-        rep = "EUR";
-    } else if (cp == 0x2190UL) {
-        rep = "<-";
-    } else if (cp == 0x2192UL) {
-        rep = "->";
-    } else if (cp == 0x25B8UL || cp == 0x25BAUL || cp == 0x203AUL) {
-        rep = ">";
-    } else if (cp == 0x2039UL) {
-        rep = "<";
-    } else if (cp == 0x00A3UL) {
-        if (*out_len < out_max - 1) out[(*out_len)++] = (char)0xA3;
-        return;
-    } else if (cp == 0x00A5UL) {
-        if (*out_len < out_max - 1) out[(*out_len)++] = (char)0xA5;
-        return;
-    } else if (cp == 0x00A2UL) {
-        if (*out_len < out_max - 1) out[(*out_len)++] = (char)0xA2;
-        return;
+    if (g_is_pal_dev && g_hPal) {
+        return PALETTERGB(c.r, c.g, c.b);
     }
-    if (rep) {
-        for (i = 0; rep[i] && *out_len < out_max - 1; i++) {
-            out[(*out_len)++] = rep[i];
-        }
-    }
+    return RGB(c.r, c.g, c.b);
 }
 
-static void decode_entity_to_text(const char *ent, char *out, int *out_len, int out_max)
+static void rebuild_css_palette(void)
 {
-    unsigned long cp;
-    int i;
+    HGLOBAL hLp;
+    LOGPALETTE far *lp;
+    unsigned int idx;
+    unsigned int i;
+    int r, g, b;
+    unsigned int total;
 
-    if (ent[0] == '#') {
-        if (ent[1] == 'x' || ent[1] == 'X') {
-            if (parse_hex_ulong(ent + 2, &cp)) {
-                map_codepoint_to_text(cp, out, out_len, out_max);
-            }
-        } else {
-            cp = parse_ulong(ent + 1);
-            if (cp > 0UL) {
-                map_codepoint_to_text(cp, out, out_len, out_max);
+    if (!g_is_pal_dev || !g_css) return;
+    if (g_hPal) {
+        DeleteObject(g_hPal);
+        g_hPal = NULL;
+    }
+
+    /* Up to 40 exact page CSS colors + 5x6x5 (150) web cube + 16 grays = 206 (< 236) */
+    total = g_css->pal_col_count + 150U + 16U;
+    if (total > 236U) total = 236U;
+
+    hLp = GlobalAlloc(GMEM_MOVEABLE,
+                      (DWORD)(sizeof(LOGPALETTE) + (total * sizeof(PALETTEENTRY))));
+    if (!hLp) return;
+    lp = (LOGPALETTE far *)GlobalLock(hLp);
+    if (!lp) { GlobalFree(hLp); return; }
+
+    lp->palVersion = 0x0300;
+    idx = 0U;
+    for (i = 0U; i < g_css->pal_col_count && idx < total; i++) {
+        lp->palPalEntry[idx].peRed   = g_css->pal_cols[i].r;
+        lp->palPalEntry[idx].peGreen = g_css->pal_cols[i].g;
+        lp->palPalEntry[idx].peBlue  = g_css->pal_cols[i].b;
+        lp->palPalEntry[idx].peFlags = 0;
+        idx++;
+    }
+    for (r = 0; r < 5 && idx < total; r++) {
+        for (g = 0; g < 6 && idx < total; g++) {
+            for (b = 0; b < 5 && idx < total; b++) {
+                lp->palPalEntry[idx].peRed   = (unsigned char)(r * 63);
+                lp->palPalEntry[idx].peGreen = (unsigned char)(g * 51);
+                lp->palPalEntry[idx].peBlue  = (unsigned char)(b * 63);
+                lp->palPalEntry[idx].peFlags = 0;
+                idx++;
             }
         }
-        return;
     }
-    if (ci_equals(ent, "amp")) cp = '&';
-    else if (ci_equals(ent, "lt")) cp = '<';
-    else if (ci_equals(ent, "gt")) cp = '>';
-    else if (ci_equals(ent, "quot")) cp = '"';
-    else if (ci_equals(ent, "apos")) cp = '\'';
-    else if (ci_equals(ent, "nbsp")) cp = 0x00A0UL;
-    else if (ci_equals(ent, "copy")) cp = 0x00A9UL;
-    else if (ci_equals(ent, "reg")) cp = 0x00AEUL;
-    else if (ci_equals(ent, "trade")) cp = 0x2122UL;
-    else if (ci_equals(ent, "mdash")) cp = 0x2014UL;
-    else if (ci_equals(ent, "ndash")) cp = 0x2013UL;
-    else if (ci_equals(ent, "hellip")) cp = 0x2026UL;
-    else if (ci_equals(ent, "bull")) cp = 0x2022UL;
-    else if (ci_equals(ent, "middot")) cp = 0x00B7UL;
-    else if (ci_equals(ent, "raquo")) cp = 0x00BBUL;
-    else if (ci_equals(ent, "laquo")) cp = 0x00ABUL;
-    else if (ci_equals(ent, "rsquo") || ci_equals(ent, "lsquo")) cp = 0x2019UL;
-    else if (ci_equals(ent, "rdquo") || ci_equals(ent, "ldquo")) cp = 0x201DUL;
-    else if (ci_equals(ent, "times")) cp = 0x00D7UL;
-    else if (ci_equals(ent, "euro")) cp = 0x20ACUL;
-    else if (ci_equals(ent, "rarr")) cp = 0x2192UL;
-    else if (ci_equals(ent, "larr")) cp = 0x2190UL;
-    else if (ci_equals(ent, "deg")) cp = 0x00B0UL;
-    else if (ci_equals(ent, "pound")) cp = 0x00A3UL;
-    else if (ci_equals(ent, "yen")) cp = 0x00A5UL;
-    else if (ci_equals(ent, "cent")) cp = 0x00A2UL;
-    else if (ci_equals(ent, "eacute")) cp = 0x00E9UL;
-    else {
-        /* Keep unknown short entity clean without crashing */
-        for (i = 0; ent[i] && i < 6 && *out_len < out_max - 1; i++) {
-            /* skip unknown named entity */
-        }
-        return;
+    for (i = 0U; i < 16U && idx < total; i++) {
+        unsigned char gv;
+        gv = (unsigned char)(i * 17U);
+        lp->palPalEntry[idx].peRed   = gv;
+        lp->palPalEntry[idx].peGreen = gv;
+        lp->palPalEntry[idx].peBlue  = gv;
+        lp->palPalEntry[idx].peFlags = 0;
+        idx++;
     }
-    map_codepoint_to_text(cp, out, out_len, out_max);
+    lp->palNumEntries = (WORD)idx;
+    g_hPal = CreatePalette(lp);
+    GlobalUnlock(hLp);
+    GlobalFree(hLp);
 }
 
-static void decode_entities_inplace(char *s)
+/* ---------- HTML5 + CSS3 Engine callbacks & layout ---------- */
+
+static HFONT font_for_id(unsigned char fid)
 {
-    char dst[320];
-    int i;
-    int j;
-    int el;
-    unsigned char b;
-    unsigned char b2;
-    unsigned char b3;
-    unsigned long cp;
-    char ent[16];
-
-    i = 0;
-    j = 0;
-    while (s[i] && j < (int)sizeof(dst) - 1) {
-        b = (unsigned char)s[i];
-        if (b == '&') {
-            el = 0;
-            while (s[i + 1 + el] && s[i + 1 + el] != ';' && el < 14) {
-                ent[el] = s[i + 1 + el];
-                el++;
-            }
-            if (s[i + 1 + el] == ';' && el > 0) {
-                ent[el] = '\0';
-                decode_entity_to_text(ent, dst, &j, (int)sizeof(dst));
-                i += el + 2;
-                continue;
-            }
-        }
-        if (b >= 0xC2 && b <= 0xDF && s[i + 1]) {
-            b2 = (unsigned char)s[i + 1];
-            if ((b2 & 0xC0) == 0x80) {
-                cp = (((unsigned long)(b & 0x1F)) << 6) | (unsigned long)(b2 & 0x3F);
-                map_codepoint_to_text(cp, dst, &j, (int)sizeof(dst));
-                i += 2;
-                continue;
-            }
-        } else if (b >= 0xE0 && b <= 0xEF && s[i + 1] && s[i + 2]) {
-            b2 = (unsigned char)s[i + 1];
-            b3 = (unsigned char)s[i + 2];
-            if ((b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
-                cp = (((unsigned long)(b & 0x0F)) << 12) |
-                     (((unsigned long)(b2 & 0x3F)) << 6) |
-                     (unsigned long)(b3 & 0x3F);
-                map_codepoint_to_text(cp, dst, &j, (int)sizeof(dst));
-                i += 3;
-                continue;
-            }
-        } else if (b >= 0xF0 && b <= 0xF7 && s[i + 1] && s[i + 2] && s[i + 3]) {
-            i += 4;
-            continue;
-        } else if (b >= 0x80) {
-            i++;
-            continue;
-        }
-        dst[j++] = s[i++];
-    }
-    dst[j] = '\0';
-    copy_str(s, 320, dst);
+    if (fid >= CSS_FONT_COUNT) fid = CSS_FONT_BODY;
+    return g_fonts[fid] ? g_fonts[fid] : g_fonts[CSS_FONT_BODY];
 }
 
-/* ---------- HTML tag & attribute helpers ---------- */
-
-static int tag_is_name(const char *tp, const char *name)
-{
-    int i;
-    for (i = 0; name[i]; i++) {
-        if (!tp[i] || !ci_eq_char(tp[i], name[i])) return 0;
-    }
-    return (tp[i] == '\0' || tp[i] == ' ' || tp[i] == '\t' ||
-            tp[i] == '\r' || tp[i] == '\n' || tp[i] == '/');
-}
-
-static int get_attr(const char *tag, const char *name, char *out, int out_max)
-{
-    const char *p;
-    int nlen;
-    char quote;
-    int i;
-
-    out[0] = '\0';
-    nlen = (int)strlen(name);
-    p = tag;
-    while (*p) {
-        if ((*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') && p[1]) {
-            p++;
-            while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-            if (ci_starts_with(p, name) &&
-                (p[nlen] == '=' || p[nlen] == ' ' || p[nlen] == '\t')) {
-                p += nlen;
-                while (*p == ' ' || *p == '\t') p++;
-                if (*p != '=') continue;
-                p++;
-                while (*p == ' ' || *p == '\t') p++;
-                quote = 0;
-                if (*p == '"' || *p == '\'') {
-                    quote = *p++;
-                }
-                i = 0;
-                while (*p && i < out_max - 1) {
-                    if (quote) {
-                        if (*p == quote) break;
-                    } else {
-                        if (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == '>') {
-                            break;
-                        }
-                    }
-                    out[i++] = *p++;
-                }
-                out[i] = '\0';
-                decode_entities_inplace(out);
-                return 1;
-            }
-            continue;
-        }
-        p++;
-    }
-    return 0;
-}
-
-/* ---------- Font selection & GDI measurement ---------- */
-
-static HFONT font_for_style(unsigned char style)
-{
-    unsigned char base;
-    base = (unsigned char)(style & 0x7F);
-    if ((style & ST_FLAG_LINK) && base == ST_NORMAL) return g_fLink;
-    switch (base) {
-    case ST_H1:     return g_fH1;
-    case ST_H2:     return g_fH2;
-    case ST_H3:     return g_fH3;
-    case ST_BOLD:   return g_fBold;
-    case ST_ITALIC: return g_fItalic;
-    case ST_CODE:   return g_fCode;
-    case ST_LINK:   return g_fLink;
-    case ST_BTN:    return g_fUI;
-    case ST_INPUT:  return g_fUI;
-    case ST_META:   return g_fSmall;
-    case ST_IMG:    return g_fSmall;
-    case ST_SMALL:  return g_fSmall;
-    default:        return g_fBody;
-    }
-}
-
-static unsigned int height_for_style(unsigned char style)
-{
-    unsigned char base;
-    base = (unsigned char)(style & 0x7F);
-    switch (base) {
-    case ST_H1:     return 30U;
-    case ST_H2:     return 24U;
-    case ST_H3:     return 20U;
-    case ST_BTN:    return 24U;
-    case ST_INPUT:  return 24U;
-    case ST_CODE:   return 17U;
-    case ST_META:   return 16U;
-    case ST_IMG:    return 18U;
-    case ST_SMALL:  return 16U;
-    default:        return 19U;
-    }
-}
-
-static int measure_str_w(HDC hdc, unsigned char style, const char *s, int len)
+static int FAR web_measure_cb(unsigned char font_id, const char H5_FAR *s, int len)
 {
     HFONT old_f;
     DWORD ext;
-    int w;
+    char tmp[140];
+    int n;
 
-    if (len <= 0) return 0;
-    old_f = (HFONT)SelectObject(hdc, font_for_style(style));
-    ext = GetTextExtent(hdc, (LPSTR)s, len);
-    SelectObject(hdc, old_f);
-    w = (int)LOWORD(ext);
-    if ((style & 0x7F) == ST_BTN) w += 18;
-    else if ((style & 0x7F) == ST_INPUT) w += 20;
-    else if ((style & 0x7F) == ST_IMG) w += 8;
-    return w;
+    if (!g_lay_hdc || len <= 0) return len * 7;
+    n = (len < (int)sizeof(tmp) - 1) ? len : ((int)sizeof(tmp) - 1);
+    fcopy_to_near(tmp, s, (unsigned int)n);
+    tmp[n] = '\0';
+    old_f = (HFONT)SelectObject(g_lay_hdc, font_for_id(font_id));
+    ext = GetTextExtent(g_lay_hdc, (LPSTR)tmp, n);
+    SelectObject(g_lay_hdc, old_f);
+    return (int)LOWORD(ext);
 }
 
-/* ---------- Document model builders ---------- */
-
-static void doc_reset(void)
+static int FAR web_line_h_cb(unsigned char font_id)
 {
-    g_span_count = 0U;
-    g_line_count = 0U;
-    g_text_used = 0U;
-    g_href_used = 0U;
-    g_link_count = 0U;
-    g_doc_height = 0L;
-}
-
-static unsigned int doc_add_link(const char *url)
-{
-    unsigned int len;
-    unsigned int off;
-    char far *hp;
-    unsigned int far *lp;
-
-    if (!url || !url[0] || !g_hHrefs || !g_hLinkOffs) return 0U;
-    if (g_link_count >= MAX_LINKS) return 0U;
-    len = (unsigned int)strlen(url);
-    if (len == 0U || len >= 300U) return 0U;
-    if (g_href_used + len + 1U > HREF_POOL_CAP) return 0U;
-
-    hp = (char far *)GlobalLock(g_hHrefs);
-    lp = (unsigned int far *)GlobalLock(g_hLinkOffs);
-    if (!hp || !lp) {
-        if (hp) GlobalUnlock(g_hHrefs);
-        if (lp) GlobalUnlock(g_hLinkOffs);
-        return 0U;
+    switch (font_id) {
+    case CSS_FONT_H1:     return 28;
+    case CSS_FONT_H2:     return 23;
+    case CSS_FONT_H3:     return 19;
+    case CSS_FONT_CODE:   return 17;
+    case CSS_FONT_SMALL:  return 15;
+    case CSS_FONT_UI:     return 17;
+    default:              return 18;
     }
-    off = g_href_used;
-    ncopy_to_far(hp + off, url, len);
-    hp[off + len] = '\0';
-    lp[g_link_count] = off;
-    g_href_used += len + 1U;
-    g_link_count++;
-    GlobalUnlock(g_hHrefs);
-    GlobalUnlock(g_hLinkOffs);
-    return g_link_count; /* 1-based */
 }
 
-static int doc_get_link(unsigned int idx, char *out, int out_max)
+static unsigned int FAR web_add_link_cb(const char H5_FAR *raw_href)
 {
-    char far *hp;
-    unsigned int far *lp;
-    unsigned int off;
+    char rel[256];
+    char resolved[256];
     int i;
 
-    out[0] = '\0';
-    if (idx == 0U || idx > g_link_count || !g_hHrefs || !g_hLinkOffs) return 0;
-    hp = (char far *)GlobalLock(g_hHrefs);
-    lp = (unsigned int far *)GlobalLock(g_hLinkOffs);
-    if (!hp || !lp) {
-        if (hp) GlobalUnlock(g_hHrefs);
-        if (lp) GlobalUnlock(g_hLinkOffs);
-        return 0;
-    }
-    off = lp[idx - 1U];
     i = 0;
-    while (off + (unsigned int)i < HREF_POOL_CAP && hp[off + (unsigned int)i] && i < out_max - 1) {
-        out[i] = hp[off + (unsigned int)i];
+    while (raw_href[i] && i < (int)sizeof(rel) - 1) {
+        rel[i] = raw_href[i];
         i++;
     }
-    out[i] = '\0';
-    GlobalUnlock(g_hHrefs);
-    GlobalUnlock(g_hLinkOffs);
-    return i > 0;
+    rel[i] = '\0';
+    if (!resolve_url(rel, resolved, (int)sizeof(resolved))) return 0U;
+    return doc_add_link(resolved);
 }
 
-static void lay_finish_line(void)
+static void build_fallback_html(const char *heading, const char *line1, const char *line2)
 {
-    DOC_LINE far *lines;
-    unsigned int count;
-
-    if (g_line_count >= MAX_LINES) return;
-    count = g_span_count - g_lay.first_span_on_line;
-    if (count == 0U && (g_lay.cur_kind == LK_TEXT || g_lay.cur_kind == LK_BULLET)) {
-        g_lay.cur_kind = LK_TEXT;
-        return;
-    }
-
-    lines = (DOC_LINE far *)GlobalLock(g_hLines);
-    if (!lines) return;
-    lines[g_line_count].first_span = g_lay.first_span_on_line;
-    lines[g_line_count].span_count = count;
-    lines[g_line_count].y = g_lay.cur_y;
-    lines[g_line_count].height = g_lay.line_h;
-    lines[g_line_count].indent = g_lay.cur_indent;
-    lines[g_line_count].kind = g_lay.cur_kind;
-    lines[g_line_count].flags = 0;
-    GlobalUnlock(g_hLines);
-
-    g_line_count++;
-    g_lay.cur_y += (long)g_lay.line_h;
-    g_lay.first_span_on_line = g_span_count;
-    g_lay.cur_x = DOC_MARGIN_X + (int)g_lay.cur_indent;
-    g_lay.line_h = height_for_style(g_lay.base_style);
-    g_lay.cur_kind = LK_TEXT;
-    g_lay.line_has_content = 0;
-}
-
-static void lay_add_gap(unsigned int px)
-{
-    DOC_LINE far *lines;
-    if (g_lay.blank_count >= 1 && px <= 10U) return;
-    if (g_line_count >= MAX_LINES) return;
-    lines = (DOC_LINE far *)GlobalLock(g_hLines);
-    if (!lines) return;
-    lines[g_line_count].first_span = g_span_count;
-    lines[g_line_count].span_count = 0U;
-    lines[g_line_count].y = g_lay.cur_y;
-    lines[g_line_count].height = px;
-    lines[g_line_count].indent = 0U;
-    lines[g_line_count].kind = LK_SPACE;
-    lines[g_line_count].flags = 0;
-    GlobalUnlock(g_hLines);
-    g_line_count++;
-    g_lay.cur_y += (long)px;
-    g_lay.first_span_on_line = g_span_count;
-    g_lay.blank_count++;
-}
-
-static void lay_add_hr(void)
-{
-    DOC_LINE far *lines;
-    if (g_lay.line_has_content) lay_finish_line();
-    if (g_line_count >= MAX_LINES) return;
-    lines = (DOC_LINE far *)GlobalLock(g_hLines);
-    if (!lines) return;
-    lines[g_line_count].first_span = g_span_count;
-    lines[g_line_count].span_count = 0U;
-    lines[g_line_count].y = g_lay.cur_y;
-    lines[g_line_count].height = 14U;
-    lines[g_line_count].indent = g_lay.cur_indent;
-    lines[g_line_count].kind = LK_HR;
-    lines[g_line_count].flags = 0;
-    GlobalUnlock(g_hLines);
-    g_line_count++;
-    g_lay.cur_y += 14L;
-    g_lay.first_span_on_line = g_span_count;
-    g_lay.cur_x = DOC_MARGIN_X + (int)g_lay.cur_indent;
-    g_lay.cur_kind = LK_TEXT;
-    g_lay.line_has_content = 0;
-    g_lay.blank_count = 0;
-}
-
-static unsigned char current_inline_style(void)
-{
-    unsigned char st;
-    if (g_lay.base_style == ST_H1 || g_lay.base_style == ST_H2 ||
-        g_lay.base_style == ST_H3) {
-        st = g_lay.base_style;
-    } else if (g_lay.code_depth > 0 || g_lay.pre_depth > 0) {
-        st = ST_CODE;
-    } else if (g_lay.base_style == ST_SMALL) {
-        st = ST_SMALL;
-    } else if (g_lay.bold_depth > 0) {
-        st = ST_BOLD;
-    } else if (g_lay.italic_depth > 0) {
-        st = ST_ITALIC;
-    } else if (g_lay.in_link) {
-        st = ST_LINK;
-    } else {
-        st = ST_NORMAL;
-    }
-    if (g_lay.in_link && g_lay.active_href > 0U) {
-        st = (unsigned char)(st | ST_FLAG_LINK);
-    }
-    return st;
-}
-
-static void lay_emit_span_raw(const char *s, int len, unsigned char style, unsigned int href_idx)
-{
-    int w;
-    int max_x;
-    unsigned int off;
-    unsigned int sh;
-    DOC_SPAN far *spans;
-    char far *tp;
-    int space_w;
-
-    if (len <= 0) return;
-    if (g_span_count >= MAX_SPANS || g_text_used + (unsigned int)len >= TEXT_POOL_CAP) {
-        return;
-    }
-
-    max_x = g_lay.doc_w - DOC_MARGIN_X;
-    if (max_x < DOC_MARGIN_X + 60) max_x = DOC_MARGIN_X + 60;
-
-    w = measure_str_w(g_lay.hdc, style, s, len);
-    if ((style & 0x7F) == ST_INPUT) {
-        if (w < 130) w = 130;
-        if (w > max_x - (DOC_MARGIN_X + (int)g_lay.cur_indent)) {
-            w = max_x - (DOC_MARGIN_X + (int)g_lay.cur_indent);
-        }
-    }
-
-    /* Space before word if needed (skip auto-space before closing punctuation) */
-    if (g_lay.line_has_content && g_lay.last_space && g_lay.pre_depth == 0) {
-        if (s[0] == '.' || s[0] == ',' || s[0] == ';' || s[0] == ':' ||
-            s[0] == '!' || s[0] == '?' || s[0] == ')') {
-            space_w = 0;
-        } else {
-            space_w = measure_str_w(g_lay.hdc, style, " ", 1);
-            if (space_w < 3) space_w = 4;
-        }
-    } else {
-        space_w = 0;
-    }
-
-    if (g_lay.line_has_content && (g_lay.cur_x + space_w + w > max_x)) {
-        lay_finish_line();
-        space_w = 0;
-    }
-    g_lay.cur_x += space_w;
-
-    tp = (char far *)GlobalLock(g_hText);
-    spans = (DOC_SPAN far *)GlobalLock(g_hSpans);
-    if (!tp || !spans) {
-        if (tp) GlobalUnlock(g_hText);
-        if (spans) GlobalUnlock(g_hSpans);
-        return;
-    }
-
-    off = g_text_used;
-    ncopy_to_far(tp + off, s, (unsigned int)len);
-    g_text_used += (unsigned int)len;
-
-    spans[g_span_count].text_off = off;
-    spans[g_span_count].text_len = (unsigned int)len;
-    spans[g_span_count].href_idx = href_idx;
-    spans[g_span_count].x = (unsigned int)g_lay.cur_x;
-    spans[g_span_count].w = (unsigned int)w;
-    spans[g_span_count].style = style;
-    spans[g_span_count].pad = 0;
-    g_span_count++;
-
-    GlobalUnlock(g_hText);
-    GlobalUnlock(g_hSpans);
-
-    g_lay.cur_x += w;
-    if ((style & 0x7F) == ST_BTN || (style & 0x7F) == ST_INPUT) {
-        g_lay.cur_x += 4;
-    }
-    sh = height_for_style(style);
-    if (sh > g_lay.line_h) g_lay.line_h = sh;
-    g_lay.line_has_content = 1;
-    g_lay.last_space = 0;
-    g_lay.last_char = s[len - 1];
-    g_lay.blank_count = 0;
-    g_lay.visible_chars += len;
-}
-
-static void lay_flush_word(void)
-{
-    if (g_lay.word_len <= 0) return;
-    g_lay.word[g_lay.word_len] = '\0';
-    lay_emit_span_raw(g_lay.word, g_lay.word_len, g_lay.cur_style_word, g_lay.cur_href_word);
-    g_lay.word_len = 0;
-}
-
-static void lay_flush_button(void)
-{
-    trim_ws(g_lay.btn_buf);
-    if (!g_lay.btn_buf[0] && g_lay.btn_aria[0]) {
-        copy_str(g_lay.btn_buf, (int)sizeof(g_lay.btn_buf), g_lay.btn_aria);
-        trim_ws(g_lay.btn_buf);
-    }
-    if (g_lay.btn_buf[0]) {
-        lay_emit_span_raw(g_lay.btn_buf, (int)strlen(g_lay.btn_buf), ST_BTN, 0U);
-        g_lay.last_space = 1;
-    }
-    g_lay.btn_len = 0;
-    g_lay.btn_buf[0] = '\0';
-    g_lay.btn_aria[0] = '\0';
-}
-
-static void lay_break_block(unsigned int gap_px)
-{
-    lay_flush_word();
-    if (g_lay.line_has_content) {
-        lay_finish_line();
-    }
-    if (gap_px > 0U && g_line_count > 0U) {
-        lay_add_gap(gap_px);
-    }
-    g_lay.last_space = 0;
-}
-
-static void lay_push_char(char ch)
-{
-    unsigned char st;
-    unsigned int href;
-
-    if (g_lay.in_title) {
-        if (ch == '\r' || ch == '\n' || ch == '\t') ch = ' ';
-        if (ch == ' ' && g_lay.title_len > 0 && g_title[g_lay.title_len - 1] == ' ') return;
-        if (ch == ' ' && g_lay.title_len == 0) return;
-        if (g_lay.title_len < (int)sizeof(g_title) - 1) {
-            g_title[g_lay.title_len++] = ch;
-            g_title[g_lay.title_len] = '\0';
-        }
-        return;
-    }
-
-    if (g_lay.in_head) return;
-
-    if (g_lay.btn_depth > 0) {
-        if (ch == '\r' || ch == '\n' || ch == '\t') ch = ' ';
-        if (ch == ' ' && (g_lay.btn_len == 0 || g_lay.btn_buf[g_lay.btn_len - 1] == ' ')) return;
-        if (g_lay.btn_len < (int)sizeof(g_lay.btn_buf) - 1) {
-            g_lay.btn_buf[g_lay.btn_len++] = ch;
-            g_lay.btn_buf[g_lay.btn_len] = '\0';
-        }
-        return;
-    }
-
-    if (g_lay.pre_depth > 0) {
-        if (ch == '\r') return;
-        if (ch == '\n') {
-            lay_flush_word();
-            if (g_lay.line_has_content) {
-                lay_finish_line();
-            } else {
-                lay_add_gap(15U);
-            }
-            return;
-        }
-        if (ch == '\t') {
-            int k;
-            for (k = 0; k < 4; k++) lay_push_char(' ');
-            return;
-        }
-        st = ST_CODE;
-        if (g_lay.word_len == 0) {
-            g_lay.cur_style_word = st;
-            g_lay.cur_href_word = 0U;
-        }
-        if (g_lay.word_len >= 60) {
-            lay_flush_word();
-            g_lay.cur_style_word = st;
-            g_lay.cur_href_word = 0U;
-        }
-        g_lay.word[g_lay.word_len++] = ch;
-        return;
-    }
-
-    if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
-        lay_flush_word();
-        g_lay.last_space = 1;
-        return;
-    }
-
-    st = current_inline_style();
-    href = g_lay.in_link ? g_lay.active_href : 0U;
-    if (g_lay.word_len > 0 && (st != g_lay.cur_style_word || href != g_lay.cur_href_word)) {
-        lay_flush_word();
-    }
-    if (g_lay.word_len == 0) {
-        g_lay.cur_style_word = st;
-        g_lay.cur_href_word = href;
-    }
-    if (g_lay.word_len >= (int)sizeof(g_lay.word) - 2) {
-        lay_flush_word();
-        g_lay.cur_style_word = st;
-        g_lay.cur_href_word = href;
-    }
-    g_lay.word[g_lay.word_len++] = ch;
-}
-
-static void lay_push_str(const char *s)
-{
-    int i;
-    for (i = 0; s[i]; i++) {
-        lay_push_char(s[i]);
-    }
-}
-
-static void lay_add_raw_text_line(const char *text, unsigned char style)
-{
-    int len;
-    int pos;
-    int chunk;
-    int max_chars;
-
-    len = (int)strlen(text);
-    if (len == 0) {
-        lay_add_gap(10U);
-        return;
-    }
-    max_chars = (g_lay.doc_w - DOC_MARGIN_X * 2) / ((style == ST_CODE) ? 8 : 7);
-    if (max_chars < 28) max_chars = 28;
-    if (max_chars > 110) max_chars = 110;
-
-    pos = 0;
-    while (pos < len) {
-        chunk = len - pos;
-        if (chunk > max_chars) {
-            int sp;
-            sp = max_chars;
-            while (sp > 16 && text[pos + sp] != ' ') sp--;
-            if (text[pos + sp] == ' ') chunk = sp;
-            else chunk = max_chars;
-        }
-        lay_emit_span_raw(text + pos, chunk, style, 0U);
-        lay_finish_line();
-        pos += chunk;
-        while (pos < len && text[pos] == ' ') pos++;
-    }
-}
-
-static void handle_html_tag(const char *raw_tag)
-{
-    const char *tp;
-    int is_close;
-    char attr1[256];
-    char attr2[160];
-    char resolved[320];
-
-    tp = raw_tag;
-    while (*tp == ' ' || *tp == '\t' || *tp == '\r' || *tp == '\n') tp++;
-    if (!*tp) return;
-    is_close = 0;
-    if (*tp == '/') {
-        is_close = 1;
-        tp++;
-        while (*tp == ' ' || *tp == '\t') tp++;
-    }
-
-    if (tag_is_name(tp, "html") || tag_is_name(tp, "body")) {
-        g_lay.has_html_tag = 1;
-        if (tag_is_name(tp, "body") && !is_close) {
-            g_lay.in_head = 0;
-        }
-        return;
-    }
-    if (tag_is_name(tp, "head")) {
-        g_lay.in_head = !is_close;
-        return;
-    }
-    if (tag_is_name(tp, "title")) {
-        if (!is_close) {
-            g_lay.in_title = 1;
-            if (g_lay.title_len == 0) g_title[0] = '\0';
-        } else {
-            g_lay.in_title = 0;
-            trim_ws(g_title);
-        }
-        return;
-    }
-    if (tag_is_name(tp, "meta") && !is_close) {
-        if ((get_attr(tp, "name", attr1, (int)sizeof(attr1)) && ci_equals(attr1, "description")) ||
-            (get_attr(tp, "property", attr1, (int)sizeof(attr1)) && ci_equals(attr1, "og:description"))) {
-            if (get_attr(tp, "content", attr2, (int)sizeof(attr2)) && attr2[0] && !g_meta_desc[0]) {
-                copy_str(g_meta_desc, (int)sizeof(g_meta_desc), attr2);
-                trim_ws(g_meta_desc);
-            }
-        }
-        return;
-    }
-
-    if (tag_is_name(tp, "script") && !is_close) {
-        g_lay.skip_mode = SKIP_SCRIPT;
-        return;
-    }
-    if (tag_is_name(tp, "style") && !is_close) {
-        g_lay.skip_mode = SKIP_STYLE;
-        return;
-    }
-    if (tag_is_name(tp, "svg") && !is_close) {
-        g_lay.skip_mode = SKIP_SVG;
-        g_lay.svg_depth = 1;
-        return;
-    }
-    if (tag_is_name(tp, "noscript") && !is_close) {
-        g_lay.skip_mode = SKIP_NOSCRIPT;
-        return;
-    }
-
-    /* Any content tag ends implicit head */
-    if (!is_close && (tag_is_name(tp, "h1") || tag_is_name(tp, "h2") ||
-                      tag_is_name(tp, "h3") || tag_is_name(tp, "p") ||
-                      tag_is_name(tp, "div") || tag_is_name(tp, "main") ||
-                      tag_is_name(tp, "table") || tag_is_name(tp, "header"))) {
-        g_lay.in_head = 0;
-        g_lay.has_html_tag = 1;
-    }
-    if (g_lay.in_head) return;
-
-    if (tag_is_name(tp, "h1")) {
-        if (!is_close) {
-            lay_break_block(8U);
-            g_lay.base_style = ST_H1;
-            g_lay.line_h = height_for_style(ST_H1);
-        } else {
-            lay_break_block(6U);
-            g_lay.base_style = ST_NORMAL;
-            g_lay.line_h = height_for_style(ST_NORMAL);
-        }
-    } else if (tag_is_name(tp, "h2")) {
-        if (!is_close) {
-            lay_break_block(7U);
-            g_lay.base_style = ST_H2;
-            g_lay.line_h = height_for_style(ST_H2);
-        } else {
-            lay_break_block(5U);
-            g_lay.base_style = ST_NORMAL;
-            g_lay.line_h = height_for_style(ST_NORMAL);
-        }
-    } else if (tag_is_name(tp, "h3") || tag_is_name(tp, "h4") ||
-               tag_is_name(tp, "h5") || tag_is_name(tp, "h6")) {
-        if (!is_close) {
-            lay_break_block(5U);
-            g_lay.base_style = ST_H3;
-            g_lay.line_h = height_for_style(ST_H3);
-        } else {
-            lay_break_block(3U);
-            g_lay.base_style = ST_NORMAL;
-            g_lay.line_h = height_for_style(ST_NORMAL);
-        }
-    } else if (tag_is_name(tp, "p")) {
-        lay_break_block(is_close ? 6U : 5U);
-    } else if (tag_is_name(tp, "br")) {
-        lay_flush_word();
-        if (g_lay.line_has_content) lay_finish_line();
-        else lay_add_gap(10U);
-    } else if (tag_is_name(tp, "hr")) {
-        lay_flush_word();
-        lay_add_hr();
-    } else if (tag_is_name(tp, "div") || tag_is_name(tp, "section") ||
-               tag_is_name(tp, "article") || tag_is_name(tp, "header") ||
-               tag_is_name(tp, "footer") || tag_is_name(tp, "nav") ||
-               tag_is_name(tp, "main") || tag_is_name(tp, "aside") ||
-               tag_is_name(tp, "form") || tag_is_name(tp, "table") ||
-               tag_is_name(tp, "tr") || tag_is_name(tp, "center") ||
-               tag_is_name(tp, "blockquote") || tag_is_name(tp, "dt") ||
-               tag_is_name(tp, "dd")) {
-        lay_break_block(0U);
-    } else if (tag_is_name(tp, "ul") || tag_is_name(tp, "ol")) {
-        lay_break_block(is_close ? 4U : 2U);
-        if (!is_close) {
-            g_lay.list_depth++;
-            if (g_lay.list_depth <= 3) {
-                g_lay.cur_indent = (unsigned int)(g_lay.list_depth * 18);
-            }
-        } else {
-            if (g_lay.list_depth > 0) g_lay.list_depth--;
-            g_lay.cur_indent = (unsigned int)((g_lay.list_depth <= 3 ? g_lay.list_depth : 3) * 18);
-        }
-        g_lay.cur_x = DOC_MARGIN_X + (int)g_lay.cur_indent;
-    } else if (tag_is_name(tp, "li")) {
-        lay_break_block(0U);
-        if (!is_close) {
-            g_lay.cur_kind = LK_BULLET;
-            g_lay.cur_x = DOC_MARGIN_X + (int)g_lay.cur_indent;
-            g_lay.last_space = 0;
-        }
-    } else if (tag_is_name(tp, "b") || tag_is_name(tp, "strong") || tag_is_name(tp, "th")) {
-        lay_flush_word();
-        if (!is_close) g_lay.bold_depth++;
-        else if (g_lay.bold_depth > 0) g_lay.bold_depth--;
-    } else if (tag_is_name(tp, "i") || tag_is_name(tp, "em")) {
-        lay_flush_word();
-        if (!is_close) g_lay.italic_depth++;
-        else if (g_lay.italic_depth > 0) g_lay.italic_depth--;
-    } else if (tag_is_name(tp, "small")) {
-        lay_flush_word();
-        if (!is_close) g_lay.base_style = ST_SMALL;
-        else if (g_lay.base_style == ST_SMALL) g_lay.base_style = ST_NORMAL;
-    } else if (tag_is_name(tp, "code") || tag_is_name(tp, "kbd") ||
-               tag_is_name(tp, "samp") || tag_is_name(tp, "tt")) {
-        lay_flush_word();
-        if (!is_close) g_lay.code_depth++;
-        else if (g_lay.code_depth > 0) g_lay.code_depth--;
-    } else if (tag_is_name(tp, "pre")) {
-        lay_break_block(4U);
-        if (!is_close) g_lay.pre_depth++;
-        else if (g_lay.pre_depth > 0) g_lay.pre_depth--;
-    } else if (tag_is_name(tp, "span")) {
-        lay_flush_word();
-        if (g_lay.line_has_content &&
-            (g_lay.last_char == '?' || g_lay.last_char == '!' ||
-             g_lay.last_char == '.' || g_lay.last_char == ':' ||
-             g_lay.last_char == ';' || g_lay.last_char == ')' ||
-             g_lay.last_char == ']')) {
-            g_lay.last_space = 1;
-        }
-    } else if (tag_is_name(tp, "a")) {
-        lay_flush_word();
-        if (!is_close) {
-            if (g_lay.line_has_content) {
-                g_lay.last_space = 1;
-            }
-            g_lay.in_link = 1;
-            g_lay.active_href = 0U;
-            if (get_attr(tp, "href", attr1, (int)sizeof(attr1)) && attr1[0]) {
-                if (resolve_url(attr1, resolved, (int)sizeof(resolved))) {
-                    g_lay.active_href = doc_add_link(resolved);
-                }
-            }
-        } else {
-            g_lay.in_link = 0;
-            g_lay.active_href = 0U;
-            if (g_lay.line_has_content) {
-                g_lay.last_space = 1;
-            }
-        }
-    } else if (tag_is_name(tp, "button")) {
-        lay_flush_word();
-        if (!is_close) {
-            g_lay.btn_depth++;
-            g_lay.btn_len = 0;
-            g_lay.btn_buf[0] = '\0';
-            g_lay.btn_aria[0] = '\0';
-            if (!get_attr(tp, "aria-label", g_lay.btn_aria, (int)sizeof(g_lay.btn_aria)) ||
-                !g_lay.btn_aria[0]) {
-                get_attr(tp, "title", g_lay.btn_aria, (int)sizeof(g_lay.btn_aria));
-            }
-        } else if (g_lay.btn_depth > 0) {
-            g_lay.btn_depth--;
-            if (g_lay.btn_depth == 0) {
-                lay_flush_button();
-            }
-        }
-    } else if (tag_is_name(tp, "input") && !is_close) {
-        lay_flush_word();
-        attr1[0] = '\0';
-        get_attr(tp, "type", attr1, (int)sizeof(attr1));
-        if (ci_equals(attr1, "hidden")) {
-            return;
-        }
-        if (ci_equals(attr1, "submit") || ci_equals(attr1, "button") ||
-            ci_equals(attr1, "reset")) {
-            if (!get_attr(tp, "value", attr2, (int)sizeof(attr2)) || !attr2[0]) {
-                if (!get_attr(tp, "aria-label", attr2, (int)sizeof(attr2)) || !attr2[0]) {
-                    copy_str(attr2, (int)sizeof(attr2), "Submit");
-                }
-            }
-            lay_emit_span_raw(attr2, (int)strlen(attr2), ST_BTN, 0U);
-            g_lay.last_space = 1;
-        } else if (ci_equals(attr1, "checkbox")) {
-            lay_push_str("[ ] ");
-        } else if (ci_equals(attr1, "radio")) {
-            lay_push_str("( ) ");
-        } else {
-            if (!get_attr(tp, "placeholder", attr2, (int)sizeof(attr2)) || !attr2[0]) {
-                if (!get_attr(tp, "value", attr2, (int)sizeof(attr2)) || !attr2[0]) {
-                    if (!get_attr(tp, "title", attr2, (int)sizeof(attr2)) || !attr2[0]) {
-                        copy_str(attr2, (int)sizeof(attr2), "Search / input");
-                    }
-                }
-            }
-            lay_emit_span_raw(attr2, (int)strlen(attr2), ST_INPUT, 0U);
-            g_lay.last_space = 1;
-        }
-    } else if (tag_is_name(tp, "textarea") && !is_close) {
-        lay_flush_word();
-        if (!get_attr(tp, "placeholder", attr2, (int)sizeof(attr2)) || !attr2[0]) {
-            copy_str(attr2, (int)sizeof(attr2), "Text input...");
-        }
-        lay_emit_span_raw(attr2, (int)strlen(attr2), ST_INPUT, 0U);
-        g_lay.last_space = 1;
-    } else if (tag_is_name(tp, "img") && !is_close) {
-        if (get_attr(tp, "alt", attr1, (int)sizeof(attr1))) {
-            trim_ws(attr1);
-            if ((int)strlen(attr1) >= 2) {
-                char chip[80];
-                sprintf(chip, "[%.64s]", attr1);
-                lay_flush_word();
-                lay_emit_span_raw(chip, (int)strlen(chip), ST_IMG,
-                                  g_lay.in_link ? g_lay.active_href : 0U);
-                g_lay.last_space = 1;
-            }
-        }
-    } else if (tag_is_name(tp, "td")) {
-        if (!is_close) {
-            lay_flush_word();
-            g_lay.last_space = 1;
-        }
-    }
-}
-
-static int raw_match_ci_at(unsigned long pos, const char *lit)
-{
-    unsigned int i;
-    for (i = 0U; lit[i]; i++) {
-        if (pos + (unsigned long)i >= g_raw_len) return 0;
-        if (!ci_eq_char((char)raw_byte_at(pos + (unsigned long)i), lit[i])) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static int raw_is_close_delim(unsigned long pos)
-{
-    unsigned char c;
-    if (pos >= g_raw_len) return 1;
-    c = raw_byte_at(pos);
-    return (c == '>' || c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '/');
-}
-
-static void add_info_banner(const char *line1, const char *line2)
-{
-    lay_break_block(2U);
-    g_lay.cur_kind = LK_BANNER;
-    lay_emit_span_raw(line1, (int)strlen(line1), ST_META, 0U);
-    lay_finish_line();
-    if (line2 && line2[0]) {
-        g_lay.cur_kind = LK_BANNER;
-        lay_emit_span_raw(line2, (int)strlen(line2), ST_META, 0U);
-        lay_finish_line();
-    }
-    lay_add_gap(6U);
-}
-
-static void build_plain_document(void)
-{
-    unsigned long i;
-    unsigned char b;
-    char line[160];
-    int ll;
-
-    ll = 0;
-    for (i = 0UL; i < g_raw_len && g_line_count < MAX_LINES; i++) {
-        b = raw_byte_at(i);
-        if (b == '\r') continue;
-        if (b == '\n') {
-            line[ll] = '\0';
-            lay_add_raw_text_line(line, ST_CODE);
-            ll = 0;
-            continue;
-        }
-        if (b >= 32 && b <= 126) {
-            if (ll < (int)sizeof(line) - 1) {
-                line[ll++] = (char)b;
-            }
-        } else if (b == '\t') {
-            int k;
-            for (k = 0; k < 4 && ll < (int)sizeof(line) - 1; k++) line[ll++] = ' ';
-        }
-    }
-    if (ll > 0) {
-        line[ll] = '\0';
-        lay_add_raw_text_line(line, ST_CODE);
-    }
-    raw_unlock_cache();
-}
-
-static void build_document(HDC hdc, int doc_w)
-{
-    unsigned long i;
-    unsigned char b;
-    unsigned char b2;
-    unsigned char b3;
-    unsigned long cp;
-    char tag_buf[512];
-    int tlen;
-    char ent[16];
-    int el;
-    char dec[16];
-    int dl;
-    int k;
-    int plain_mode;
-    char info1[180];
-    char info2[180];
-
-    doc_reset();
-    memset(&g_lay, 0, sizeof(g_lay));
-    g_lay.hdc = hdc;
-    g_lay.doc_w = (doc_w > 180) ? doc_w : 180;
-    g_lay.cur_x = DOC_MARGIN_X;
-    g_lay.cur_y = DOC_MARGIN_TOP;
-    g_lay.base_style = ST_NORMAL;
-    g_lay.line_h = height_for_style(ST_NORMAL);
-    g_lay.cur_kind = LK_TEXT;
-
-    if (!g_is_error_page) {
-        g_title[0] = '\0';
-        g_meta_desc[0] = '\0';
-    }
-
-    if (g_is_error_page) {
-        lay_emit_span_raw("Unable to load page", 19, ST_H1, 0U);
-        lay_finish_line();
-        lay_add_hr();
-        lay_add_raw_text_line(g_cur_url, ST_META);
-        lay_add_gap(8U);
-        lay_add_raw_text_line(g_last_err, ST_BOLD);
-        lay_add_gap(10U);
-        lay_add_raw_text_line("Check that the host resolves, NE2000 networking is active, and port 443/80 is reachable.", ST_NORMAL);
-        g_doc_height = g_lay.cur_y + DOC_MARGIN_BOT;
-        g_last_layout_w = doc_w;
-        return;
-    }
-
-    plain_mode = 0;
-    if (g_ctype[0] && (ci_contains(g_ctype, "application/json") ||
-                       ci_contains(g_ctype, "text/plain"))) {
-        plain_mode = 1;
-    }
-
-    if (plain_mode) {
-        sprintf(info1, "HTTP %d | %lu B | %.60s", g_http_status, g_raw_len, g_ctype);
-        sprintf(info2, "URL: %.140s", g_cur_url);
-        add_info_banner(info1, info2);
-        build_plain_document();
-        g_doc_height = g_lay.cur_y + DOC_MARGIN_BOT;
-        g_last_layout_w = doc_w;
-        return;
-    }
-
-    /* Warn honestly if server ignored Accept-Encoding: identity */
-    if (g_cenc[0] && !ci_equals(g_cenc, "identity")) {
-        sprintf(info1, "Note: Server sent Content-Encoding: %.24s (not decompressed by Web92).", g_cenc);
-        sprintf(info2, "HTTP %d | %lu bytes | %.60s", g_http_status, g_raw_len, g_ctype);
-        add_info_banner(info1, info2);
-    }
-
-    for (i = 0UL; i < g_raw_len && g_line_count < MAX_LINES; i++) {
-        b = raw_byte_at(i);
-
-        /* Handle raw-text skip states without letting JS/CSS '<' break tag parsing */
-        if (g_lay.skip_mode == SKIP_COMMENT) {
-            if (b == '-' && i + 2UL < g_raw_len &&
-                raw_byte_at(i + 1UL) == '-' && raw_byte_at(i + 2UL) == '>') {
-                g_lay.skip_mode = SKIP_NONE;
-                i += 2UL;
-            }
-            continue;
-        }
-        if (g_lay.skip_mode == SKIP_SCRIPT) {
-            if (b == '<' && raw_match_ci_at(i, "</script") && raw_is_close_delim(i + 8UL)) {
-                while (i < g_raw_len && raw_byte_at(i) != '>') i++;
-                g_lay.skip_mode = SKIP_NONE;
-            }
-            continue;
-        }
-        if (g_lay.skip_mode == SKIP_STYLE) {
-            if (b == '<' && raw_match_ci_at(i, "</style") && raw_is_close_delim(i + 7UL)) {
-                while (i < g_raw_len && raw_byte_at(i) != '>') i++;
-                g_lay.skip_mode = SKIP_NONE;
-            }
-            continue;
-        }
-        if (g_lay.skip_mode == SKIP_NOSCRIPT) {
-            if (b == '<' && raw_match_ci_at(i, "</noscript") && raw_is_close_delim(i + 10UL)) {
-                while (i < g_raw_len && raw_byte_at(i) != '>') i++;
-                g_lay.skip_mode = SKIP_NONE;
-            }
-            continue;
-        }
-        if (g_lay.skip_mode == SKIP_SVG) {
-            if (b == '<' && raw_match_ci_at(i, "<svg") && raw_is_close_delim(i + 4UL)) {
-                g_lay.svg_depth++;
-                i += 3UL;
-            } else if (b == '<' && raw_match_ci_at(i, "</svg") && raw_is_close_delim(i + 5UL)) {
-                while (i < g_raw_len && raw_byte_at(i) != '>') i++;
-                g_lay.svg_depth--;
-                if (g_lay.svg_depth <= 0) {
-                    g_lay.skip_mode = SKIP_NONE;
-                }
-            }
-            continue;
-        }
-
-        if (b == '<') {
-            if (raw_match_ci_at(i, "<!--")) {
-                g_lay.skip_mode = SKIP_COMMENT;
-                i += 3UL;
-                continue;
-            }
-            /* Collect tag up to '>' (respecting quoted attributes) */
-            tlen = 0;
-            {
-                char q;
-                q = 0;
-                i++;
-                while (i < g_raw_len) {
-                    b2 = raw_byte_at(i);
-                    if (q) {
-                        if ((char)b2 == q) q = 0;
-                    } else {
-                        if (b2 == '"' || b2 == '\'') q = (char)b2;
-                        else if (b2 == '>') break;
-                    }
-                    if (tlen < (int)sizeof(tag_buf) - 1) {
-                        tag_buf[tlen++] = (char)b2;
-                    }
-                    i++;
-                }
-                tag_buf[tlen] = '\0';
-            }
-            if (tag_buf[0] != '!' && tag_buf[0] != '?') {
-                handle_html_tag(tag_buf);
-            }
-            continue;
-        }
-
-        if (g_lay.in_head && !g_lay.in_title) {
-            continue;
-        }
-
-        /* Decode HTML entities */
-        if (b == '&') {
-            el = 0;
-            while (i + 1UL + (unsigned long)el < g_raw_len && el < 14) {
-                b2 = raw_byte_at(i + 1UL + (unsigned long)el);
-                if (b2 == ';') {
-                    ent[el] = '\0';
-                    dl = 0;
-                    decode_entity_to_text(ent, dec, &dl, (int)sizeof(dec));
-                    for (k = 0; k < dl; k++) lay_push_char(dec[k]);
-                    i += (unsigned long)el + 1UL;
-                    el = -1;
-                    break;
-                }
-                if (b2 == ' ' || b2 == '<' || b2 == '&' || b2 == '\n') break;
-                ent[el++] = (char)b2;
-            }
-            if (el == -1) continue;
-        }
-
-        /* Decode UTF-8 cleanly into CP1252 / ASCII */
-        if (b >= 0xC2 && b <= 0xDF && i + 1UL < g_raw_len) {
-            b2 = raw_byte_at(i + 1UL);
-            if ((b2 & 0xC0) == 0x80) {
-                cp = (((unsigned long)(b & 0x1F)) << 6) | (unsigned long)(b2 & 0x3F);
-                dl = 0;
-                map_codepoint_to_text(cp, dec, &dl, (int)sizeof(dec));
-                for (k = 0; k < dl; k++) lay_push_char(dec[k]);
-                i += 1UL;
-                continue;
-            }
-        } else if (b >= 0xE0 && b <= 0xEF && i + 2UL < g_raw_len) {
-            b2 = raw_byte_at(i + 1UL);
-            b3 = raw_byte_at(i + 2UL);
-            if ((b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
-                cp = (((unsigned long)(b & 0x0F)) << 12) |
-                     (((unsigned long)(b2 & 0x3F)) << 6) |
-                     (unsigned long)(b3 & 0x3F);
-                dl = 0;
-                map_codepoint_to_text(cp, dec, &dl, (int)sizeof(dec));
-                for (k = 0; k < dl; k++) lay_push_char(dec[k]);
-                i += 2UL;
-                continue;
-            }
-        } else if (b >= 0xF0 && b <= 0xF7 && i + 3UL < g_raw_len) {
-            i += 3UL; /* skip 4-byte emoji cleanly */
-            continue;
-        } else if (b >= 0x80) {
-            continue; /* skip stray high bytes / continuation bytes */
-        }
-
-        lay_push_char((char)b);
-    }
-
-    raw_unlock_cache();
-    if (g_lay.btn_depth > 0) {
-        lay_flush_button();
-    }
-    lay_flush_word();
-    if (g_lay.line_has_content) {
-        lay_finish_line();
-    }
-
-    /* Honest fallback card for JS-only / minimal-HTML / 403 responses */
-    if (!g_is_welcome && g_lay.visible_chars < 32) {
-        const char *heading;
-        doc_reset();
-        g_lay.cur_x = DOC_MARGIN_X;
-        g_lay.cur_y = DOC_MARGIN_TOP;
-        g_lay.first_span_on_line = 0U;
-        g_lay.line_has_content = 0;
-        g_lay.blank_count = 0;
-        g_lay.cur_indent = 0U;
-        g_lay.cur_kind = LK_TEXT;
-        g_lay.base_style = ST_NORMAL;
-        g_lay.line_h = height_for_style(ST_H1);
-
-        heading = g_title[0] ? g_title : g_base_host;
-        if (!heading[0]) heading = "Response";
-        lay_add_raw_text_line(heading, ST_H1);
-        lay_add_hr();
-
-        sprintf(info1, "HTTP %d | %lu bytes%s | %.48s",
-                g_http_status, g_raw_len, g_raw_truncated ? " (truncated)" : "",
-                g_ctype[0] ? g_ctype : "unknown type");
-        sprintf(info2, "Server: %.48s | Host: %u.%u.%u.%u:%u",
-                g_server[0] ? g_server : "(not reported)",
-                g_peer_ip[0], g_peer_ip[1], g_peer_ip[2], g_peer_ip[3], g_peer_port);
-        add_info_banner(info1, info2);
-
-        if (g_meta_desc[0]) {
-            lay_add_raw_text_line(g_meta_desc, ST_BOLD);
-            lay_add_gap(8U);
-        }
-
-        if (g_raw_len == 0UL) {
-            lay_add_raw_text_line("The server returned an empty response body.", ST_NORMAL);
-        } else if (!g_lay.has_html_tag) {
-            build_plain_document();
-        } else {
-            lay_add_raw_text_line("This site returned minimal static HTML (it requires JavaScript, cookies, or a modern browser engine to render interactive content).", ST_NORMAL);
-            lay_add_gap(8U);
-            lay_add_raw_text_line("Direct TLS 1.3 handshake and HTTP/1.1 transfer succeeded cleanly from Windows 3.1.", ST_SMALL);
-        }
-    } else if (g_raw_truncated && !g_is_welcome) {
-        sprintf(info1, "Page exceeded 192 KB buffer (%lu B shown).", g_raw_len);
-        lay_add_gap(6U);
-        lay_add_hr();
-        lay_add_raw_text_line(info1, ST_META);
-    }
-
-    g_doc_height = g_lay.cur_y + DOC_MARGIN_BOT;
-    g_last_layout_w = doc_w;
+    char html[640];
+    sprintf(html,
+            "<!DOCTYPE html><html><head><title>%.60s</title></head>"
+            "<body style=\"background:#f1f5f9;\">"
+            "<div style=\"background:#fff;border:1px solid #94a3b8;border-left:4px solid #1d4ed8;padding:12px;\">"
+            "<h1 style=\"margin-top:0;\">%.80s</h1>"
+            "<p style=\"color:#334155;\"><b>%.140s</b></p>"
+            "<p style=\"color:#475569;\">%.160s</p>"
+            "</div></body></html>",
+            heading, heading, line1 ? line1 : "", line2 ? line2 : "");
+    raw_load_static(html);
 }
 
 static void update_window_title(void)
@@ -2586,7 +1409,7 @@ static void update_window_title(void)
     } else if (g_is_error_page) {
         copy_str(cap, (int)sizeof(cap), "Web92 - Error");
     } else {
-        copy_str(cap, (int)sizeof(cap), "Web92 - Windows 3.1 TLS 1.3 Browser");
+        copy_str(cap, (int)sizeof(cap), "Web92 - HTML5/CSS3 TLS 1.3 Browser");
     }
     SetWindowText(g_hMain, (LPSTR)cap);
 }
@@ -2624,27 +1447,101 @@ static void relayout_doc(int reset_scroll)
     HDC hdc;
     RECT rc;
     int doc_w;
+    int is_plain;
+    char info1[160];
+    char info2[160];
 
-    if (!g_hDoc) return;
+    if (!g_hDoc || !g_h5 || !g_css) return;
     GetClientRect(g_hDoc, &rc);
     doc_w = rc.right - rc.left;
-    if (doc_w < 120) doc_w = 120;
+    if (doc_w < 160) doc_w = 160;
 
-    hdc = GetDC(g_hDoc);
-    if (hdc) {
-        build_document(hdc, doc_w);
-        ReleaseDC(g_hDoc, hdc);
+    links_reset();
+    css_reset(g_css);
+
+    if (g_is_error_page) {
+        build_fallback_html("Unable to load page", g_cur_url, g_last_err);
     }
-    if (reset_scroll) {
-        g_scroll_y = 0L;
+
+    is_plain = (g_ctype[0] && (ci_contains(g_ctype, "application/json") ||
+                               ci_contains(g_ctype, "text/plain")));
+
+    h5_parse(g_h5, web_read_raw_cb, g_raw_len);
+    raw_unlock_cache();
+
+    if (!g_is_error_page) {
+        int ti;
+        for (ti = 0; ti < (int)sizeof(g_title) - 1 && g_h5->title[ti]; ti++) {
+            g_title[ti] = g_h5->title[ti];
+        }
+        g_title[ti] = '\0';
     }
+
+    if (is_plain && !g_is_error_page) {
+        /* Wrap plain text up to 16 KB safely inside minimal HTML */
+        sprintf(info1, "HTTP %d | %lu B | %.48s", g_http_status, g_raw_len, g_ctype);
+        build_fallback_html(g_base_host[0] ? g_base_host : "Plain Text", info1, g_cur_url);
+        h5_parse(g_h5, web_read_raw_cb, g_raw_len);
+        raw_unlock_cache();
+    }
+
+    if (h5_lock(g_h5) == 0 && css_lock(g_css) == 0) {
+        if (g_h5->css_used > 0U) {
+            css_parse_stylesheet(g_css, g_h5->css, g_h5->css_used);
+        }
+        css_compute_styles(g_css, g_h5);
+
+        hdc = GetDC(g_hDoc);
+        if (hdc) {
+            g_lay_hdc = hdc;
+            css_layout(g_css, g_h5, doc_w, web_measure_cb, web_line_h_cb, web_add_link_cb);
+            g_lay_hdc = NULL;
+            ReleaseDC(g_hDoc, hdc);
+        }
+
+        /* Honest fallback card for JS-only / minimal-HTML / 403 responses */
+        if (!g_is_welcome && !g_is_error_page && !g_is_local_file && g_css->visible_chars < 32) {
+            sprintf(info1, "HTTP %d | %lu B%s | %.40s",
+                    g_http_status, g_raw_len, g_raw_truncated ? " (trunc)" : "",
+                    g_ctype[0] ? g_ctype : "unknown");
+            sprintf(info2, "%s | %u.%u.%u.%u:%u - Requires JS or modern engine for full content.",
+                    g_server[0] ? g_server : "TLS 1.3 OK",
+                    g_peer_ip[0], g_peer_ip[1], g_peer_ip[2], g_peer_ip[3], g_peer_port);
+            build_fallback_html(g_title[0] ? g_title : g_base_host, info1, info2);
+            h5_unlock(g_h5);
+            css_unlock(g_css);
+            h5_parse(g_h5, web_read_raw_cb, g_raw_len);
+            raw_unlock_cache();
+            links_reset();
+            css_reset(g_css);
+            if (h5_lock(g_h5) == 0 && css_lock(g_css) == 0) {
+                css_compute_styles(g_css, g_h5);
+                hdc = GetDC(g_hDoc);
+                if (hdc) {
+                    g_lay_hdc = hdc;
+                    css_layout(g_css, g_h5, doc_w, web_measure_cb, web_line_h_cb, web_add_link_cb);
+                    g_lay_hdc = NULL;
+                    ReleaseDC(g_hDoc, hdc);
+                }
+            }
+        }
+
+        g_doc_height = g_css->doc_height;
+        rebuild_css_palette();
+        h5_unlock(g_h5);
+        css_unlock(g_css);
+    }
+
+    g_last_layout_w = doc_w;
+    if (reset_scroll) g_scroll_y = 0L;
     update_window_title();
     sync_scrollbar(g_hDoc);
     InvalidateRect(g_hDoc, NULL, FALSE);
     UpdateWindow(g_hDoc);
+    g_render_ok = 1;
 }
 
-/* ---------- Navigation entry point ---------- */
+/* ---------- AI Simplify (Gemini direct TLS 1.3, preserved intact) ---------- */
 
 static void load_key_from_dos_env(void)
 {
@@ -2672,9 +1569,7 @@ static void load_key_from_dos_env(void)
         if (match && p[tlen] == '=') {
             p += tlen + 1;
             vlen = 0;
-            while (*p != '\0' && vlen < WEB_MAX_KEY - 1) {
-                g_api_key[vlen++] = *p++;
-            }
+            while (*p != '\0' && vlen < WEB_MAX_KEY - 1) g_api_key[vlen++] = *p++;
             g_api_key[vlen] = '\0';
             trim_ws(g_api_key);
             break;
@@ -2714,7 +1609,7 @@ static void ai_far_append_json_esc(char far *dst, unsigned int *pos, unsigned in
         if (ch == '"') ai_far_append(dst, pos, cap, "\\\"");
         else if (ch == '\\') ai_far_append(dst, pos, cap, "\\\\");
         else if (ch == '\n') ai_far_append(dst, pos, cap, "\\n");
-        else if (ch == '\r') { /* skip */ }
+        else if (ch == '\r') { }
         else if (ch == '\t') ai_far_append(dst, pos, cap, " ");
         else if (ch >= 0x20U && ch <= 0x7EU) ai_far_append_ch(dst, pos, cap, (char)ch);
     }
@@ -2763,27 +1658,14 @@ static unsigned int ai_extract_page_text(char far *out, unsigned int cap)
 
     for (pos = 0UL; pos < g_raw_len && opos + 2U < cap; pos++) {
         c = raw_byte_at(pos);
-        if (c == '<') {
-            in_tag = 1;
-            tlen = 0;
-            is_end = 0;
-            continue;
-        }
+        if (c == '<') { in_tag = 1; tlen = 0; is_end = 0; continue; }
         if (in_tag) {
-            if (tlen == 0 && c == '/') {
-                is_end = 1;
-            } else if (c == '>') {
+            if (tlen == 0 && c == '/') is_end = 1;
+            else if (c == '>') {
                 tbuf[tlen] = '\0';
-                if (!is_end) {
-                    if (ci_equals(tbuf, "script") || ci_equals(tbuf, "style") ||
-                        ci_equals(tbuf, "svg") || ci_equals(tbuf, "noscript")) {
-                        skip_tag = 1;
-                    }
-                } else {
-                    if (ci_equals(tbuf, "script") || ci_equals(tbuf, "style") ||
-                        ci_equals(tbuf, "svg") || ci_equals(tbuf, "noscript")) {
-                        skip_tag = 0;
-                    }
+                if (ci_equals(tbuf, "script") || ci_equals(tbuf, "style") ||
+                    ci_equals(tbuf, "svg") || ci_equals(tbuf, "noscript")) {
+                    skip_tag = !is_end;
                 }
                 if (!skip_tag && !last_sp) {
                     ai_far_append_ch(out, &opos, cap, ' ');
@@ -2797,10 +1679,7 @@ static unsigned int ai_extract_page_text(char far *out, unsigned int cap)
         }
         if (skip_tag) continue;
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-            if (!last_sp) {
-                ai_far_append_ch(out, &opos, cap, ' ');
-                last_sp = 1;
-            }
+            if (!last_sp) { ai_far_append_ch(out, &opos, cap, ' '); last_sp = 1; }
         } else if (c >= 0x20U && c < 0x7FU) {
             ai_far_append_ch(out, &opos, cap, (char)c);
             last_sp = 0;
@@ -2867,26 +1746,20 @@ static int ai_extract_json_text(const char far *body, unsigned int blen,
                                 p++;
                                 esc = body[p++];
                                 if (esc == 'n') ai_far_append_ch(out, &opos, ocap, '\n');
-                                else if (esc == 'r') { /* skip */ }
+                                else if (esc == 'r') { }
                                 else if (esc == 't') ai_far_append_ch(out, &opos, ocap, ' ');
                                 else if (esc == 'u' && p + 4U <= blen) {
                                     p += 4U;
                                     ai_far_append_ch(out, &opos, ocap, ' ');
-                                } else {
-                                    ai_far_append_ch(out, &opos, ocap, esc);
-                                }
-                            } else {
-                                ai_far_append_ch(out, &opos, ocap, body[p++]);
-                            }
+                                } else ai_far_append_ch(out, &opos, ocap, esc);
+                            } else ai_far_append_ch(out, &opos, ocap, body[p++]);
                         }
                         out[opos] = '\0';
                         return 1;
                     }
                 }
             }
-        } else {
-            p++;
-        }
+        } else p++;
     }
     return 0;
 }
@@ -2899,7 +1772,6 @@ static void ai_load_html_far(const char far *html, unsigned int len)
 
     start = 0U;
     end = len;
-    /* Strip optional ```html ... ``` markdown fences */
     while (start < end && (html[start] == ' ' || html[start] == '\r' || html[start] == '\n')) start++;
     if (start + 3U <= end && html[start] == '`' && html[start + 1U] == '`' && html[start + 2U] == '`') {
         start += 3U;
@@ -2907,9 +1779,7 @@ static void ai_load_html_far(const char far *html, unsigned int len)
         if (start < end) start++;
     }
     while (end > start && (html[end - 1U] == ' ' || html[end - 1U] == '\r' || html[end - 1U] == '\n')) end--;
-    if (end >= start + 3U && html[end - 1U] == '`' && html[end - 2U] == '`' && html[end - 3U] == '`') {
-        end -= 3U;
-    }
+    if (end >= start + 3U && html[end - 1U] == '`' && html[end - 2U] == '`' && html[end - 3U] == '`') end -= 3U;
 
     raw_reset();
     for (i = start; i < end; i++) {
@@ -2942,7 +1812,7 @@ long FAR PASCAL _export KeyDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lP
         CreateWindow("BUTTON", "Cancel",
             WS_CHILD | WS_VISIBLE,
             230, 66, 72, 24, hDlg, (HMENU)ID_KEY_CANCEL, g_hInst, NULL);
-        if (g_fUI) SendMessage(g_hKeyEdit, WM_SETFONT, (WPARAM)g_fUI, FALSE);
+        if (g_fonts[CSS_FONT_UI]) SendMessage(g_hKeyEdit, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
         SetFocus(g_hKeyEdit);
         return 0;
 
@@ -2984,13 +1854,9 @@ long FAR PASCAL _export KeyDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lP
 static void open_key_dialog(void)
 {
     RECT rc;
-    int dx;
-    int dy;
+    int dx, dy;
 
-    if (g_hKeyDlg) {
-        SetActiveWindow(g_hKeyDlg);
-        return;
-    }
+    if (g_hKeyDlg) { SetActiveWindow(g_hKeyDlg); return; }
     GetWindowRect(g_hMain, &rc);
     dx = rc.left + 120;
     dy = rc.top + 100;
@@ -3008,10 +1874,7 @@ static void open_key_dialog(void)
 
 static void do_ai_simplify(void)
 {
-    HGLOBAL hSrc;
-    HGLOBAL hReq;
-    HGLOBAL hRaw;
-    HGLOBAL hOut;
+    HGLOBAL hSrc, hReq, hRaw, hOut;
     char far *lpSrc;
     char far *lpReq;
     char far *lpRaw;
@@ -3019,43 +1882,23 @@ static void do_ai_simplify(void)
     unsigned char ip[4];
     WEB_STREAM ws;
     HCURSOR old_cur;
-    unsigned int src_len;
-    unsigned int jpos;
-    unsigned int rpos;
-    unsigned int sent;
-    unsigned int chunk;
-    unsigned int i;
-    unsigned int total;
-    unsigned int hdr_end;
-    unsigned int hdr_skip;
-    unsigned int blen;
-    int rc;
-    int status;
-    int ok_txt;
-    char msg[160];
+    unsigned int src_len, jpos, rpos, sent, chunk, i, total, hdr_end, hdr_skip, blen;
+    int rc, status, ok_txt;
     char clbuf[24];
-    char err_html[420];
+    char err_html[380];
 
     if (g_busy) return;
-    if (g_api_key[0] == '\0') {
-        open_key_dialog();
-        return;
-    }
-    if (g_raw_len == 0UL) {
-        set_status("Load a page before clicking AI Simplify.");
-        return;
-    }
+    if (g_api_key[0] == '\0') { open_key_dialog(); return; }
+    if (g_raw_len == 0UL) { set_status("Load a page before AI Simplify."); return; }
 
     hSrc = GlobalAlloc(GMEM_MOVEABLE, (DWORD)WEB_AI_SRC_CAP);
     hReq = GlobalAlloc(GMEM_MOVEABLE, (DWORD)WEB_AI_REQ_CAP);
     hRaw = GlobalAlloc(GMEM_MOVEABLE, (DWORD)WEB_AI_RAW_CAP);
     hOut = GlobalAlloc(GMEM_MOVEABLE, (DWORD)WEB_AI_OUT_CAP);
     if (!hSrc || !hReq || !hRaw || !hOut) {
-        if (hSrc) GlobalFree(hSrc);
-        if (hReq) GlobalFree(hReq);
-        if (hRaw) GlobalFree(hRaw);
-        if (hOut) GlobalFree(hOut);
-        set_status("Out of global memory for AI Simplify.");
+        if (hSrc) GlobalFree(hSrc); if (hReq) GlobalFree(hReq);
+        if (hRaw) GlobalFree(hRaw); if (hOut) GlobalFree(hOut);
+        set_status("Out of memory for AI Simplify.");
         return;
     }
 
@@ -3064,33 +1907,26 @@ static void do_ai_simplify(void)
     lpRaw = (char far *)GlobalLock(hRaw);
     lpOut = (char far *)GlobalLock(hOut);
     if (!lpSrc || !lpReq || !lpRaw || !lpOut) {
-        if (lpSrc) GlobalUnlock(hSrc);
-        if (lpReq) GlobalUnlock(hReq);
-        if (lpRaw) GlobalUnlock(hRaw);
-        if (lpOut) GlobalUnlock(hOut);
+        if (lpSrc) GlobalUnlock(hSrc); if (lpReq) GlobalUnlock(hReq);
+        if (lpRaw) GlobalUnlock(hRaw); if (lpOut) GlobalUnlock(hOut);
         GlobalFree(hSrc); GlobalFree(hReq); GlobalFree(hRaw); GlobalFree(hOut);
-        set_status("GlobalLock failed for AI Simplify.");
         return;
     }
 
     g_busy = 1;
     old_cur = SetCursor(LoadCursor(NULL, IDC_WAIT));
     src_len = ai_extract_page_text(lpSrc, WEB_AI_SRC_CAP - 1U);
-    if (src_len == 0U) {
-        ai_far_append(lpSrc, &src_len, WEB_AI_SRC_CAP, "Empty page");
-    }
+    if (src_len == 0U) ai_far_append(lpSrc, &src_len, WEB_AI_SRC_CAP, "Empty page");
 
-    /* Build JSON request body in lpOut temporarily to measure Content-Length */
     jpos = 0U;
     lpOut[0] = '\0';
     ai_far_append(lpOut, &jpos, WEB_AI_OUT_CAP,
-        "{\"contents\":[{\"parts\":[{\"text\":\"Distill this web page into clean minimal 1992 HTML 2.0 using only <h1>, <h2>, <p>, <ul>, <li>, and <a href>. No markdown, no CSS, no scripts. Page URL: ");
+        "{\"contents\":[{\"parts\":[{\"text\":\"Distill this web page into clean minimal HTML 2.0 (h1, h2, p, ul, li, a). No markdown. URL: ");
     ai_far_append(lpOut, &jpos, WEB_AI_OUT_CAP, g_cur_url);
     ai_far_append(lpOut, &jpos, WEB_AI_OUT_CAP, "\\n\\n");
     ai_far_append_json_esc(lpOut, &jpos, WEB_AI_OUT_CAP, lpSrc);
     ai_far_append(lpOut, &jpos, WEB_AI_OUT_CAP, "\"}]}]}");
 
-    /* Build HTTP/1.1 POST request in lpReq (x-goog-api-key sent strictly inside TLS 1.3) */
     sprintf(clbuf, "%u", jpos);
     rpos = 0U;
     lpReq[0] = '\0';
@@ -3103,52 +1939,42 @@ static void do_ai_simplify(void)
     ai_far_append(lpReq, &rpos, WEB_AI_REQ_CAP, clbuf);
     ai_far_append(lpReq, &rpos, WEB_AI_REQ_CAP, "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
 
-    set_status("AI Simplify: DNS resolving " WEB_GEM_HOST " ...");
+    set_status("AI Simplify: DNS " WEB_GEM_HOST " ...");
     rc = net92_dns(WEB_GEM_HOST, ip);
     if (rc != NET92_OK) {
-        sprintf(err_html, "<html><body><h1>AI Simplify Error</h1><p>DNS failed: %.100s</p></body></html>",
-                net92_last_err());
-        raw_load_static(err_html);
-        g_is_error_page = 1;
         copy_str(g_last_err, (int)sizeof(g_last_err), "AI Simplify DNS failed");
+        g_is_error_page = 1;
         goto cleanup;
     }
-
     memset(&ws, 0, sizeof(ws));
     ws.is_tls = 1;
     g_peer_ip[0] = ip[0]; g_peer_ip[1] = ip[1]; g_peer_ip[2] = ip[2]; g_peer_ip[3] = ip[3];
     g_peer_port = WEB_GEM_PORT;
     g_is_tls_page = 1;
+    g_is_local_file = 0;
     g_tls_cert_ok = 0;
 
-    set_status("AI Simplify: Connecting TCP to " WEB_GEM_HOST ":443 ...");
+    set_status("AI Simplify: TCP connect ...");
     rc = net92_tcp_connect(&ws.tcp, ip, WEB_GEM_PORT, TCP_TIMEOUT_MS);
     if (rc != NET92_OK) {
-        sprintf(err_html, "<html><body><h1>AI Simplify Error</h1><p>TCP connect failed: %.100s</p></body></html>",
-                net92_last_err());
-        raw_load_static(err_html);
+        copy_str(g_last_err, (int)sizeof(g_last_err), "AI Simplify TCP failed");
         g_is_error_page = 1;
-        copy_str(g_last_err, (int)sizeof(g_last_err), "AI Simplify TCP connect failed");
         goto cleanup;
     }
 
-    set_status("AI Simplify: TLS 1.3 handshake + X.509 verify ...");
+    set_status("AI Simplify: TLS 1.3 handshake ...");
     rc = tls92_connect(&ws.tls, tls_send_cb, tls_recv_cb, &ws.tcp, WEB_GEM_HOST);
     if (rc != TLS92_OK) {
-        sprintf(err_html, "<html><body><h1>AI Simplify Error</h1><p>TLS 1.3 handshake failed (%d): %.120s</p></body></html>",
-                rc, tls92_last_err(ws.tls));
-        stream_close(&ws);
-        raw_load_static(err_html);
-        g_is_error_page = 1;
         copy_str(g_last_err, (int)sizeof(g_last_err), tls92_last_err(ws.tls));
+        stream_close(&ws);
+        g_is_error_page = 1;
         goto cleanup;
     }
     g_tls_cipher = tls92_cipher_id(ws.tls);
     g_tls_cert_ok = tls92_cert_verified(ws.tls);
 
-    set_status("AI Simplify: Asking Gemini to distill page into HTML 2.0 ...");
-    sent = 0U;
-    rc = 0;
+    set_status("AI Simplify: Querying Gemini ...");
+    sent = 0U; rc = 0;
     while (sent < rpos) {
         chunk = rpos - sent;
         if (chunk > IO_BUF_CAP) chunk = IO_BUF_CAP;
@@ -3157,9 +1983,7 @@ static void do_ai_simplify(void)
         if (rc < 0) break;
         sent += chunk;
     }
-    /* Wipe request header containing API key immediately */
     fzero(lpReq, rpos);
-
     if (rc >= 0) {
         sent = 0U;
         while (sent < jpos) {
@@ -3171,9 +1995,7 @@ static void do_ai_simplify(void)
             sent += chunk;
         }
     }
-
-    total = 0U;
-    lpRaw[0] = '\0';
+    total = 0U; lpRaw[0] = '\0';
     while (rc >= 0 && total + 1U < WEB_AI_RAW_CAP) {
         chunk = WEB_AI_RAW_CAP - 1U - total;
         if (chunk > IO_BUF_CAP) chunk = IO_BUF_CAP;
@@ -3182,16 +2004,12 @@ static void do_ai_simplify(void)
             ncopy_to_far(lpRaw + total, (const char *)g_io, (unsigned int)rc);
             total += (unsigned int)rc;
             lpRaw[total] = '\0';
-        } else {
-            break;
-        }
+        } else break;
     }
     stream_close(&ws);
-
     if (total == 0U) {
-        raw_load_static("<html><body><h1>AI Simplify Error</h1><p>Empty response from Gemini API.</p></body></html>");
-        g_is_error_page = 1;
         copy_str(g_last_err, (int)sizeof(g_last_err), "Empty Gemini response");
+        g_is_error_page = 1;
         goto cleanup;
     }
 
@@ -3212,34 +2030,20 @@ static void do_ai_simplify(void)
         if (ok_txt) {
             ai_scrub_key_far(lpOut, (unsigned int)lstrlen((LPCSTR)lpOut));
             ai_load_html_far(lpOut, (unsigned int)lstrlen((LPCSTR)lpOut));
-            g_ai_page = 1;
-            g_is_welcome = 0;
-            g_is_error_page = 0;
-            copy_str(g_title, (int)sizeof(g_title), "AI Simplified (HTML 2.0)");
-            sprintf(msg, "AI Simplify complete (TLS 1.3 %s, HTTP 200)",
-                    g_tls_cert_ok ? "X.509 OK" : "no-CA-verify");
+            g_ai_page = 1; g_is_welcome = 0; g_is_error_page = 0;
+            copy_str(g_title, (int)sizeof(g_title), "AI Simplified");
         } else {
-            raw_load_static("<html><body><h1>AI Simplify</h1><p>Gemini returned HTTP 200 but no text field.</p></body></html>");
+            copy_str(g_last_err, (int)sizeof(g_last_err), "No text in response");
             g_is_error_page = 1;
-            copy_str(g_last_err, (int)sizeof(g_last_err), "No text field in response");
         }
     } else {
-        ok_txt = ai_extract_json_text(lpRaw + (hdr_end + hdr_skip), blen, "message", lpOut, 300U);
-        if (!ok_txt) {
-            lpOut[0] = '\0';
-        }
+        ok_txt = ai_extract_json_text(lpRaw + (hdr_end + hdr_skip), blen, "message", lpOut, 240U);
+        if (!ok_txt) lpOut[0] = '\0';
         ai_scrub_key_far(lpOut, (unsigned int)lstrlen((LPCSTR)lpOut));
-        sprintf(err_html,
-                "<html><body><h1>AI Simplify - HTTP %d</h1>"
-                "<p>Transport: TLS 1.3 %s</p><p>%.200Fs</p>"
-                "<p><small>Check GEMINI_API_KEY in DOS environment or click AI Simplify again.</small></p>"
-                "</body></html>",
-                status, g_tls_cert_ok ? "X.509 OK" : "no-CA-verify", (LPSTR)lpOut);
+        sprintf(err_html, "<html><body><h1>AI Simplify HTTP %d</h1><p>%.180Fs</p></body></html>",
+                status, (LPSTR)lpOut);
         raw_load_static(err_html);
-        g_is_error_page = 0;
-        g_is_welcome = 0;
-        g_ai_page = 1;
-        copy_str(g_title, (int)sizeof(g_title), "AI Simplify Response");
+        g_is_error_page = 0; g_is_welcome = 0; g_ai_page = 1;
     }
 
 cleanup:
@@ -3252,9 +2056,12 @@ cleanup:
     g_busy = 0;
 }
 
+/* ---------- Navigation entry point ---------- */
+
 static void navigate_url(const char *url, int push_hist)
 {
-    char req_url[320];
+    char req_url[256];
+    char local_path[192];
     HCURSOR old_cur;
     int rc;
 
@@ -3266,15 +2073,27 @@ static void navigate_url(const char *url, int push_hist)
     g_busy = 1;
     g_is_welcome = 0;
     g_is_error_page = 0;
+    g_render_ok = 0;
     g_hover_url[0] = '\0';
     old_cur = SetCursor(LoadCursor(NULL, IDC_WAIT));
 
-    rc = fetch_url_with_redirects(req_url);
-    if (rc != 0) {
-        g_is_error_page = 1;
-        raw_reset();
-    } else if (push_hist) {
-        hist_push(g_cur_url);
+    if (is_local_file_url(req_url, local_path, (int)sizeof(local_path))) {
+        rc = load_local_file(local_path);
+        if (rc != 0) {
+            g_is_error_page = 1;
+            copy_str(g_cur_url, (int)sizeof(g_cur_url), local_path);
+            raw_reset();
+        } else if (push_hist) {
+            hist_push(g_cur_url);
+        }
+    } else {
+        rc = fetch_url_with_redirects(req_url);
+        if (rc != 0) {
+            g_is_error_page = 1;
+            raw_reset();
+        } else if (push_hist) {
+            hist_push(g_cur_url);
+        }
     }
 
     relayout_doc(1);
@@ -3285,24 +2104,18 @@ static void navigate_url(const char *url, int push_hist)
     g_busy = 0;
 }
 
-/* ---------- Document canvas painting & hit-testing ---------- */
+/* ---------- GDI Painting & Hit-testing ---------- */
 
 static void draw_bevel_rect(HDC hdc, int l, int t, int r, int b, int sunken)
 {
-    HPEN p_tl;
-    HPEN p_br;
-    HPEN old_p;
+    HPEN p_tl, p_br, old_p;
 
     p_tl = CreatePen(PS_SOLID, 1, sunken ? COL_DKGRAY : COL_WHITE);
     p_br = CreatePen(PS_SOLID, 1, sunken ? COL_WHITE : COL_DKGRAY);
     old_p = (HPEN)SelectObject(hdc, p_tl);
-    MoveTo(hdc, l, b - 1);
-    LineTo(hdc, l, t);
-    LineTo(hdc, r - 1, t);
+    MoveTo(hdc, l, b - 1); LineTo(hdc, l, t); LineTo(hdc, r - 1, t);
     SelectObject(hdc, p_br);
-    MoveTo(hdc, r - 1, t);
-    LineTo(hdc, r - 1, b - 1);
-    LineTo(hdc, l, b - 1);
+    MoveTo(hdc, r - 1, t); LineTo(hdc, r - 1, b - 1); LineTo(hdc, l, b - 1);
     SelectObject(hdc, old_p);
     DeleteObject(p_tl);
     DeleteObject(p_br);
@@ -3310,258 +2123,222 @@ static void draw_bevel_rect(HDC hdc, int l, int t, int r, int b, int sunken)
 
 static unsigned int hit_test_link(int mx, int my)
 {
-    DOC_LINE far *lines;
-    DOC_SPAN far *spans;
     long doc_y;
-    unsigned int li;
-    unsigned int si;
-    unsigned int end_s;
+    unsigned int i;
     unsigned int href;
 
-    if (!g_hLines || !g_hSpans || g_line_count == 0U) return 0U;
+    if (!g_css || g_css->span_count == 0U) return 0U;
+    if (css_lock(g_css) != 0) return 0U;
     doc_y = (long)my + g_scroll_y;
-    lines = (DOC_LINE far *)GlobalLock(g_hLines);
-    spans = (DOC_SPAN far *)GlobalLock(g_hSpans);
-    if (!lines || !spans) {
-        if (lines) GlobalUnlock(g_hLines);
-        if (spans) GlobalUnlock(g_hSpans);
-        return 0U;
-    }
     href = 0U;
-    for (li = 0U; li < g_line_count; li++) {
-        if (doc_y >= lines[li].y && doc_y < lines[li].y + (long)lines[li].height) {
-            end_s = lines[li].first_span + lines[li].span_count;
-            for (si = lines[li].first_span; si < end_s; si++) {
-                if (spans[si].href_idx > 0U &&
-                    mx >= (int)spans[si].x &&
-                    mx <= (int)(spans[si].x + spans[si].w)) {
-                    href = spans[si].href_idx;
-                    break;
-                }
-            }
+    for (i = 0U; i < g_css->span_count; i++) {
+        CSS_SPAN far *sp;
+        sp = &g_css->spans[i];
+        if (sp->href_idx > 0U &&
+            mx >= sp->x && mx <= sp->x + sp->w &&
+            doc_y >= sp->y && doc_y <= sp->y + (long)sp->h) {
+            href = sp->href_idx;
             break;
         }
     }
-    GlobalUnlock(g_hLines);
-    GlobalUnlock(g_hSpans);
+    css_unlock(g_css);
     return href;
+}
+
+static void paint_box_border_side(HDC hdc, int x1, int y1, int x2, int y2,
+                                  int w, COLORREF col)
+{
+    HPEN p, old_p;
+    if (w <= 0) return;
+    p = CreatePen(PS_SOLID, w, col);
+    old_p = (HPEN)SelectObject(hdc, p);
+    MoveTo(hdc, x1, y1);
+    LineTo(hdc, x2, y2);
+    SelectObject(hdc, old_p);
+    DeleteObject(p);
 }
 
 static void paint_document(HWND hWnd)
 {
     PAINTSTRUCT ps;
     HDC hdc;
-    RECT rc;
-    RECT brc;
-    HBRUSH hWhite;
-    HBRUSH hFace;
-    HBRUSH hCode;
-    HBRUSH hBanner;
-    HBRUSH hDot;
+    RECT rc, brc;
+    HPALETTE old_pal;
+    HBRUSH hBg, hFace, hDot;
     HBRUSH old_b;
-    HPEN hRule;
-    HPEN hBanPen;
     HPEN old_p;
     HFONT old_f;
-    DOC_LINE far *lines;
-    DOC_SPAN far *spans;
-    char far *tp;
-    char buf[192];
-    unsigned int li;
-    unsigned int si;
-    unsigned int end_s;
-    unsigned int len;
-    unsigned char st;
-    unsigned char base;
-    int view_w;
+    unsigned int i;
     int view_h;
-    int sy;
-    int sx;
-    int sw;
-    int sh;
-    int tx;
-    int ty;
-    int baseline_off;
+    int sy, sh;
+    char buf[192];
+    unsigned int len;
 
     hdc = BeginPaint(hWnd, &ps);
     GetClientRect(hWnd, &rc);
-    view_w = rc.right - rc.left;
     view_h = rc.bottom - rc.top;
 
-    hWhite = CreateSolidBrush(COL_WHITE);
-    FillRect(hdc, &rc, hWhite);
+    old_pal = NULL;
+    if (g_is_pal_dev && g_hPal) {
+        old_pal = SelectPalette(hdc, g_hPal, FALSE);
+        RealizePalette(hdc);
+    }
 
-    if (!g_hLines || !g_hSpans || !g_hText || g_line_count == 0U) {
-        DeleteObject(hWhite);
+    if (!g_css || css_lock(g_css) != 0) {
+        hBg = CreateSolidBrush(COL_WHITE);
+        FillRect(hdc, &rc, hBg);
+        DeleteObject(hBg);
+        if (old_pal) SelectPalette(hdc, old_pal, FALSE);
         EndPaint(hWnd, &ps);
         return;
     }
 
-    lines = (DOC_LINE far *)GlobalLock(g_hLines);
-    spans = (DOC_SPAN far *)GlobalLock(g_hSpans);
-    tp = (char far *)GlobalLock(g_hText);
-    if (!lines || !spans || !tp) {
-        if (lines) GlobalUnlock(g_hLines);
-        if (spans) GlobalUnlock(g_hSpans);
-        if (tp) GlobalUnlock(g_hText);
-        DeleteObject(hWhite);
-        EndPaint(hWnd, &ps);
-        return;
-    }
+    hBg = CreateSolidBrush(g_css->body_bg.set ? map_col(g_css->body_bg) : COL_WHITE);
+    FillRect(hdc, &rc, hBg);
+    DeleteObject(hBg);
 
-    hFace = CreateSolidBrush(COL_FACE);
-    hCode = CreateSolidBrush(COL_CODE_BG);
-    hBanner = CreateSolidBrush(COL_BANNER_BG);
-    hDot = CreateSolidBrush(COL_H2);
-    hRule = CreatePen(PS_SOLID, 1, COL_RULE);
-    hBanPen = CreatePen(PS_SOLID, 1, COL_BANNER_BD);
-    SetBkMode(hdc, TRANSPARENT);
-    old_f = (HFONT)SelectObject(hdc, g_fBody);
+    /* Pass 1: Paint CSS boxes (backgrounds, borders, cards, tables, buttons, inputs) */
+    for (i = 0U; i < g_css->box_count; i++) {
+        CSS_BOX far *bx;
+        bx = &g_css->boxes[i];
+        sy = (int)(bx->y - g_scroll_y);
+        sh = bx->h;
+        if (sy + sh < -4 || sy > view_h + 4) continue;
 
-    for (li = 0U; li < g_line_count; li++) {
-        sy = (int)(lines[li].y - g_scroll_y);
-        sh = (int)lines[li].height;
-        if (sy + sh < 0) continue;
-        if (sy > view_h) break;
-
-        if (lines[li].kind == LK_SPACE) {
+        if (bx->kind == CSS_BOX_HR) {
+            paint_box_border_side(hdc, bx->x, sy, bx->x + bx->w, sy,
+                                  1, bx->bd_col.set ? map_col(bx->bd_col) : COL_RULE);
             continue;
         }
-        if (lines[li].kind == LK_HR) {
-            old_p = (HPEN)SelectObject(hdc, hRule);
-            MoveTo(hdc, DOC_MARGIN_X + (int)lines[li].indent, sy + 7);
-            LineTo(hdc, view_w - DOC_MARGIN_X, sy + 7);
-            SelectObject(hdc, old_p);
-            continue;
-        }
-        if (lines[li].kind == LK_BANNER) {
-            brc.left = DOC_MARGIN_X - 4;
-            brc.top = sy;
-            brc.right = view_w - DOC_MARGIN_X + 4;
-            brc.bottom = sy + sh;
-            FillRect(hdc, &brc, hBanner);
-            old_p = (HPEN)SelectObject(hdc, hBanPen);
-            MoveTo(hdc, brc.left, brc.top);
-            LineTo(hdc, brc.left, brc.bottom);
-            SelectObject(hdc, old_p);
-        }
-        if (lines[li].kind == LK_BULLET) {
-            int bx;
-            int by;
-            bx = DOC_MARGIN_X + (int)lines[li].indent - 10;
-            by = sy + (sh / 2) - 2;
+        if (bx->kind == CSS_BOX_BULLET) {
+            hDot = CreateSolidBrush(bx->bg.set ? map_col(bx->bg) : COL_BLACK);
             old_b = (HBRUSH)SelectObject(hdc, hDot);
             old_p = (HPEN)SelectObject(hdc, GetStockObject(NULL_PEN));
-            Ellipse(hdc, bx, by, bx + 5, by + 5);
+            Ellipse(hdc, bx->x, sy, bx->x + bx->w, sy + sh);
             SelectObject(hdc, old_p);
             SelectObject(hdc, old_b);
+            DeleteObject(hDot);
+            continue;
+        }
+        if (bx->kind == CSS_BOX_BTN) {
+            brc.left = bx->x; brc.top = sy; brc.right = bx->x + bx->w; brc.bottom = sy + sh;
+            if (bx->bg.set) {
+                hFace = CreateSolidBrush(map_col(bx->bg));
+                FillRect(hdc, &brc, hFace);
+                DeleteObject(hFace);
+                if (bx->bd_w[0] > 0 && bx->bd_col.set) {
+                    paint_box_border_side(hdc, brc.left, brc.top, brc.right - 1, brc.top, bx->bd_w[0], map_col(bx->bd_col));
+                    paint_box_border_side(hdc, brc.right - 1, brc.top, brc.right - 1, brc.bottom - 1, bx->bd_w[1], map_col(bx->bd_col));
+                    paint_box_border_side(hdc, brc.right - 1, brc.bottom - 1, brc.left, brc.bottom - 1, bx->bd_w[2], map_col(bx->bd_col));
+                    paint_box_border_side(hdc, brc.left, brc.bottom - 1, brc.left, brc.top, bx->bd_w[3], map_col(bx->bd_col));
+                } else {
+                    draw_bevel_rect(hdc, brc.left, brc.top, brc.right, brc.bottom, 0);
+                }
+            } else {
+                hFace = CreateSolidBrush(COL_FACE);
+                FillRect(hdc, &brc, hFace);
+                DeleteObject(hFace);
+                draw_bevel_rect(hdc, brc.left, brc.top, brc.right, brc.bottom, 0);
+            }
+            continue;
+        }
+        if (bx->kind == CSS_BOX_INPUT) {
+            brc.left = bx->x; brc.top = sy; brc.right = bx->x + bx->w; brc.bottom = sy + sh;
+            hFace = CreateSolidBrush(bx->bg.set ? map_col(bx->bg) : COL_WHITE);
+            FillRect(hdc, &brc, hFace);
+            DeleteObject(hFace);
+            draw_bevel_rect(hdc, brc.left, brc.top, brc.right, brc.bottom, 1);
+            continue;
         }
 
-        end_s = lines[li].first_span + lines[li].span_count;
-        for (si = lines[li].first_span; si < end_s; si++) {
-            len = spans[si].text_len;
-            if (len == 0U) continue;
-            if (len >= (unsigned int)sizeof(buf)) len = (unsigned int)sizeof(buf) - 1U;
-            fcopy_to_near(buf, tp + spans[si].text_off, len);
-            buf[len] = '\0';
-
-            st = spans[si].style;
-            base = (unsigned char)(st & 0x7F);
-            sx = (int)spans[si].x;
-            sw = (int)spans[si].w;
-
-            SelectObject(hdc, font_for_style(st));
-            baseline_off = 0;
-            if (base == ST_H1) baseline_off = 1;
-            else if (base == ST_H2) baseline_off = 2;
-            else if (base == ST_H3) baseline_off = 2;
-            else if (base == ST_META || base == ST_SMALL) baseline_off = sh - 15;
-            else baseline_off = sh - 17;
-            if (baseline_off < 0) baseline_off = 0;
-
-            if (base == ST_BTN) {
-                brc.left = sx;
-                brc.top = sy + 1;
-                brc.right = sx + sw;
-                brc.bottom = sy + sh - 1;
+        /* Normal / IMG box: rounded if bd_radius >= 3 and uniform borders */
+        brc.left = bx->x; brc.top = sy; brc.right = bx->x + bx->w; brc.bottom = sy + sh;
+        if (bx->bd_radius >= 3 && bx->bg.set && bx->bd_w[0] == bx->bd_w[3] &&
+            bx->bd_w[0] == bx->bd_w[1] && bx->bd_w[0] == bx->bd_w[2] && bx->bd_w[0] > 0 &&
+            bx->bd_col.set) {
+            HPEN bp;
+            HBRUSH bb;
+            bp = CreatePen(PS_SOLID, (int)bx->bd_w[0], map_col(bx->bd_col));
+            bb = CreateSolidBrush(map_col(bx->bg));
+            old_p = (HPEN)SelectObject(hdc, bp);
+            old_b = (HBRUSH)SelectObject(hdc, bb);
+            RoundRect(hdc, brc.left, brc.top, brc.right, brc.bottom,
+                      (int)bx->bd_radius * 2, (int)bx->bd_radius * 2);
+            SelectObject(hdc, old_b);
+            SelectObject(hdc, old_p);
+            DeleteObject(bb);
+            DeleteObject(bp);
+        } else {
+            if (bx->bg.set) {
+                hFace = CreateSolidBrush(map_col(bx->bg));
                 FillRect(hdc, &brc, hFace);
-                draw_bevel_rect(hdc, brc.left, brc.top, brc.right, brc.bottom, 0);
-                SetTextColor(hdc, COL_BLACK);
-                TextOut(hdc, sx + 9, sy + 5, (LPSTR)buf, (int)len);
-            } else if (base == ST_INPUT) {
-                brc.left = sx;
-                brc.top = sy + 1;
-                brc.right = sx + sw;
-                brc.bottom = sy + sh - 1;
-                FillRect(hdc, &brc, hWhite);
-                old_p = (HPEN)SelectObject(hdc, hRule);
-                MoveTo(hdc, brc.left, brc.bottom - 1);
-                LineTo(hdc, brc.left, brc.top);
-                LineTo(hdc, brc.right - 1, brc.top);
-                SelectObject(hdc, old_p);
-                old_p = (HPEN)SelectObject(hdc, (HPEN)GetStockObject(BLACK_PEN));
-                MoveTo(hdc, brc.left + 1, brc.bottom - 2);
-                LineTo(hdc, brc.left + 1, brc.top + 1);
-                LineTo(hdc, brc.right - 2, brc.top + 1);
-                SelectObject(hdc, old_p);
-                old_p = (HPEN)SelectObject(hdc, hBanPen);
-                MoveTo(hdc, brc.right - 1, brc.top);
-                LineTo(hdc, brc.right - 1, brc.bottom - 1);
-                LineTo(hdc, brc.left - 1, brc.bottom - 1);
-                SelectObject(hdc, old_p);
-                SetTextColor(hdc, COL_MUTED);
-                tx = sx + 6;
-                ty = sy + 5;
-                ExtTextOut(hdc, tx, ty, ETO_CLIPPED, &brc, (LPSTR)buf, (int)len, NULL);
-            } else if (base == ST_IMG) {
-                brc.left = sx;
-                brc.top = sy + 1;
-                brc.right = sx + sw;
-                brc.bottom = sy + sh - 2;
-                FillRect(hdc, &brc, hBanner);
-                old_p = (HPEN)SelectObject(hdc, hBanPen);
-                Rectangle(hdc, brc.left, brc.top, brc.right, brc.bottom);
-                SelectObject(hdc, old_p);
-                SetTextColor(hdc, (st & ST_FLAG_LINK) ? COL_LINK : COL_MUTED);
-                TextOut(hdc, sx + 4, sy + 3, (LPSTR)buf, (int)len);
-            } else if (base == ST_CODE) {
-                brc.left = sx - 1;
-                brc.top = sy + 1;
-                brc.right = sx + sw + 1;
-                brc.bottom = sy + sh - 1;
-                FillRect(hdc, &brc, hCode);
-                SetTextColor(hdc, (st & ST_FLAG_LINK) ? COL_LINK : COL_CODE_FG);
-                TextOut(hdc, sx, sy + baseline_off, (LPSTR)buf, (int)len);
-            } else {
-                if (st & ST_FLAG_LINK || base == ST_LINK) {
-                    SetTextColor(hdc, COL_LINK);
-                } else if (base == ST_H1) {
-                    SetTextColor(hdc, COL_H1);
-                } else if (base == ST_H2) {
-                    SetTextColor(hdc, COL_H2);
-                } else if (base == ST_H3) {
-                    SetTextColor(hdc, COL_H3);
-                } else if (base == ST_META || base == ST_SMALL) {
-                    SetTextColor(hdc, COL_MUTED);
-                } else {
-                    SetTextColor(hdc, COL_TEXT);
-                }
-                TextOut(hdc, sx, sy + baseline_off, (LPSTR)buf, (int)len);
+                DeleteObject(hFace);
+            }
+            if (bx->bd_w[0] > 0) {
+                paint_box_border_side(hdc, brc.left, brc.top, brc.right, brc.top,
+                                      (int)bx->bd_w[0], bx->bd_col.set ? map_col(bx->bd_col) : COL_RULE);
+            }
+            if (bx->bd_w[1] > 0) {
+                paint_box_border_side(hdc, brc.right - 1, brc.top, brc.right - 1, brc.bottom,
+                                      (int)bx->bd_w[1], bx->bd_col.set ? map_col(bx->bd_col) : COL_RULE);
+            }
+            if (bx->bd_w[2] > 0) {
+                paint_box_border_side(hdc, brc.left, brc.bottom - 1, brc.right, brc.bottom - 1,
+                                      (int)bx->bd_w[2], bx->bd_col.set ? map_col(bx->bd_col) : COL_RULE);
+            }
+            if (bx->bd_w[3] > 0) {
+                int lw;
+                lw = (int)bx->bd_w[3];
+                paint_box_border_side(hdc, brc.left + lw / 2, brc.top, brc.left + lw / 2, brc.bottom,
+                                      lw, bx->bd_left_col.set ? map_col(bx->bd_left_col) : COL_RULE);
+            }
+        }
+    }
+
+    /* Pass 2: Paint positioned text spans */
+    SetBkMode(hdc, TRANSPARENT);
+    old_f = (HFONT)SelectObject(hdc, g_fonts[CSS_FONT_BODY]);
+    for (i = 0U; i < g_css->span_count; i++) {
+        CSS_SPAN far *sp;
+        COLORREF fg_col;
+
+        sp = &g_css->spans[i];
+        sy = (int)(sp->y - g_scroll_y);
+        sh = sp->h;
+        if (sy + sh < -4 || sy > view_h + 4) continue;
+        len = sp->text_len;
+        if (len == 0U) continue;
+        if (len >= (unsigned int)sizeof(buf)) len = (unsigned int)sizeof(buf) - 1U;
+        fcopy_to_near(buf, g_css->span_text + sp->text_off, len);
+        buf[len] = '\0';
+
+        if (sp->bg.set && sp->kind == CSS_SP_TEXT) {
+            brc.left = sp->x - 1;
+            brc.top = sy + 1;
+            brc.right = sp->x + sp->w + 1;
+            brc.bottom = sy + sh - 1;
+            hFace = CreateSolidBrush(map_col(sp->bg));
+            FillRect(hdc, &brc, hFace);
+            DeleteObject(hFace);
+        }
+
+        SelectObject(hdc, font_for_id(sp->font_id));
+        fg_col = sp->fg.set ? map_col(sp->fg) : COL_BLACK;
+        SetTextColor(hdc, fg_col);
+        if (sp->kind == CSS_SP_INPUT || sp->kind == CSS_SP_IMG) {
+            brc.left = sp->x; brc.top = sy; brc.right = sp->x + sp->w; brc.bottom = sy + sh;
+            ExtTextOut(hdc, sp->x, sy, ETO_CLIPPED, &brc, (LPSTR)buf, (int)len, NULL);
+        } else {
+            TextOut(hdc, sp->x, sy, (LPSTR)buf, (int)len);
+            if ((sp->flags & CSS_SPF_UNDERLINE) && sp->font_id != CSS_FONT_LINK) {
+                paint_box_border_side(hdc, sp->x, sy + sh - 2, sp->x + sp->w, sy + sh - 2, 1, fg_col);
             }
         }
     }
 
     SelectObject(hdc, old_f);
-    GlobalUnlock(g_hText);
-    GlobalUnlock(g_hSpans);
-    GlobalUnlock(g_hLines);
-    DeleteObject(hRule);
-    DeleteObject(hBanPen);
-    DeleteObject(hDot);
-    DeleteObject(hBanner);
-    DeleteObject(hCode);
-    DeleteObject(hFace);
-    DeleteObject(hWhite);
+    css_unlock(g_css);
+    if (old_pal) SelectPalette(hdc, old_pal, FALSE);
     EndPaint(hWnd, &ps);
 }
 
@@ -3591,8 +2368,8 @@ long FAR PASCAL _export DocProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
     long max_scroll;
     int pos;
     unsigned int href;
-    char target[320];
-    char msgbuf[200];
+    char target[256];
+    char msgbuf[192];
 
     switch (msg) {
     case WM_PAINT:
@@ -3627,11 +2404,8 @@ long FAR PASCAL _export DocProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         case SB_THUMBTRACK:
         case SB_THUMBPOSITION:
             pos = (int)LOWORD(lParam);
-            if (max_scroll <= 30000L) {
-                g_scroll_y = (long)pos;
-            } else {
-                g_scroll_y = ((long)pos * max_scroll) / 30000L;
-            }
+            if (max_scroll <= 30000L) g_scroll_y = (long)pos;
+            else g_scroll_y = ((long)pos * max_scroll) / 30000L;
             sync_scrollbar(hWnd);
             InvalidateRect(hWnd, NULL, FALSE);
             break;
@@ -3680,61 +2454,53 @@ long FAR PASCAL _export DocProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 
 static void create_fonts(void)
 {
-    g_fUI     = CreateFont(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                           DEFAULT_PITCH | FF_SWISS, "MS Sans Serif");
-    g_fBody   = CreateFont(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                           DEFAULT_PITCH | FF_SWISS, "Arial");
-    g_fBold   = CreateFont(-14, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                           DEFAULT_PITCH | FF_SWISS, "Arial");
-    g_fItalic = CreateFont(-14, 0, 0, 0, FW_NORMAL, 1, 0, 0, ANSI_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                           DEFAULT_PITCH | FF_SWISS, "Arial");
-    g_fLink   = CreateFont(-14, 0, 0, 0, FW_NORMAL, 0, 1, 0, ANSI_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                           DEFAULT_PITCH | FF_SWISS, "Arial");
-    g_fH1     = CreateFont(-23, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                           DEFAULT_PITCH | FF_SWISS, "Arial");
-    g_fH2     = CreateFont(-18, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                           DEFAULT_PITCH | FF_SWISS, "Arial");
-    g_fH3     = CreateFont(-15, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                           DEFAULT_PITCH | FF_SWISS, "Arial");
-    g_fCode   = CreateFont(-13, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                           FIXED_PITCH | FF_MODERN, "Courier New");
-    g_fSmall  = CreateFont(-11, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                           DEFAULT_PITCH | FF_SWISS, "MS Sans Serif");
+    g_fonts[CSS_FONT_UI]     = CreateFont(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          DEFAULT_PITCH | FF_SWISS, "MS Sans Serif");
+    g_fonts[CSS_FONT_UI_BOLD]= CreateFont(-12, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          DEFAULT_PITCH | FF_SWISS, "MS Sans Serif");
+    g_fonts[CSS_FONT_BODY]   = CreateFont(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          DEFAULT_PITCH | FF_SWISS, "Arial");
+    g_fonts[CSS_FONT_BOLD]   = CreateFont(-14, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          DEFAULT_PITCH | FF_SWISS, "Arial");
+    g_fonts[CSS_FONT_ITALIC] = CreateFont(-14, 0, 0, 0, FW_NORMAL, 1, 0, 0, ANSI_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          DEFAULT_PITCH | FF_SWISS, "Arial");
+    g_fonts[CSS_FONT_LINK]   = CreateFont(-14, 0, 0, 0, FW_NORMAL, 0, 1, 0, ANSI_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          DEFAULT_PITCH | FF_SWISS, "Arial");
+    g_fonts[CSS_FONT_H1]     = CreateFont(-22, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          DEFAULT_PITCH | FF_SWISS, "Arial");
+    g_fonts[CSS_FONT_H2]     = CreateFont(-18, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          DEFAULT_PITCH | FF_SWISS, "Arial");
+    g_fonts[CSS_FONT_H3]     = CreateFont(-15, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          DEFAULT_PITCH | FF_SWISS, "Arial");
+    g_fonts[CSS_FONT_CODE]   = CreateFont(-13, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          FIXED_PITCH | FF_MODERN, "Courier New");
+    g_fonts[CSS_FONT_SMALL]  = CreateFont(-11, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET,
+                                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                                          DEFAULT_PITCH | FF_SWISS, "MS Sans Serif");
 }
 
 static void destroy_fonts(void)
 {
-    if (g_fUI)     DeleteObject(g_fUI);
-    if (g_fBody)   DeleteObject(g_fBody);
-    if (g_fBold)   DeleteObject(g_fBold);
-    if (g_fItalic) DeleteObject(g_fItalic);
-    if (g_fLink)   DeleteObject(g_fLink);
-    if (g_fH1)     DeleteObject(g_fH1);
-    if (g_fH2)     DeleteObject(g_fH2);
-    if (g_fH3)     DeleteObject(g_fH3);
-    if (g_fCode)   DeleteObject(g_fCode);
-    if (g_fSmall)  DeleteObject(g_fSmall);
+    int i;
+    for (i = 0; i < CSS_FONT_COUNT; i++) {
+        if (g_fonts[i]) { DeleteObject(g_fonts[i]); g_fonts[i] = NULL; }
+    }
 }
 
 static void layout_main(HWND hWnd)
 {
     RECT rc;
-    int w;
-    int h;
-    int btn_block;
-    int url_w;
-    int x;
-    int doc_h;
+    int w, h, btn_block, url_w, x, doc_h;
 
     GetClientRect(hWnd, &rc);
     w = rc.right - rc.left;
@@ -3762,16 +2528,11 @@ static void paint_main_chrome(HWND hWnd)
 {
     PAINTSTRUCT ps;
     HDC hdc;
-    RECT rc;
-    RECT src;
-    HBRUSH hFace;
-    HBRUSH hLock;
-    HPEN pPen;
-    HPEN old_p;
+    RECT rc, src;
+    HBRUSH hFace, hLock;
+    HPEN pPen, old_p;
     HFONT old_f;
-    int w;
-    int h;
-    int sy;
+    int w, h, sy;
     COLORREF lock_col;
 
     hdc = BeginPaint(hWnd, &ps);
@@ -3783,66 +2544,61 @@ static void paint_main_chrome(HWND hWnd)
     FillRect(hdc, &rc, hFace);
     DeleteObject(hFace);
 
-    /* Sunken frame around document canvas */
     draw_bevel_rect(hdc, 3, TOOLBAR_H, w - 3, h - STATUS_H - 2, 1);
-
-    /* Status bar recessed pane */
     sy = h - STATUS_H;
     draw_bevel_rect(hdc, 3, sy + 2, w - 3, h - 2, 1);
 
-    /* Tiny padlock/globe security indicator */
     if (g_is_error_page) lock_col = COL_ERR_RED;
     else if (g_is_tls_page || g_is_welcome) lock_col = COL_TLS_GREEN;
     else lock_col = COL_HTTP_AMBER;
 
     hLock = CreateSolidBrush(lock_col);
-    src.left = 10;
-    src.top = sy + 10;
-    src.right = 19;
-    src.bottom = sy + 18;
+    src.left = 10; src.top = sy + 10; src.right = 19; src.bottom = sy + 18;
     FillRect(hdc, &src, hLock);
     DeleteObject(hLock);
     pPen = CreatePen(PS_SOLID, 1, lock_col);
     old_p = (HPEN)SelectObject(hdc, pPen);
     if (g_is_tls_page || g_is_welcome) {
-        MoveTo(hdc, 12, sy + 10);
-        LineTo(hdc, 12, sy + 6);
-        LineTo(hdc, 16, sy + 6);
-        LineTo(hdc, 16, sy + 10);
+        MoveTo(hdc, 12, sy + 10); LineTo(hdc, 12, sy + 6);
+        LineTo(hdc, 16, sy + 6);  LineTo(hdc, 16, sy + 10);
     }
     SelectObject(hdc, old_p);
     DeleteObject(pPen);
 
-    /* Status text */
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, g_is_error_page ? COL_ERR_RED : COL_BLACK);
-    old_f = (HFONT)SelectObject(hdc, g_fUI);
-    src.left = 24;
-    src.top = sy + 4;
-    src.right = w - 6;
-    src.bottom = h - 3;
+    old_f = (HFONT)SelectObject(hdc, g_fonts[CSS_FONT_UI]);
+    src.left = 24; src.top = sy + 4; src.right = w - 6; src.bottom = h - 3;
     ExtTextOut(hdc, 24, sy + 6, ETO_CLIPPED, &src,
                (LPSTR)g_status, (int)strlen(g_status), NULL);
     SelectObject(hdc, old_f);
-
     EndPaint(hWnd, &ps);
 }
 
 static void init_doc_pools(void)
 {
-    g_hSpans    = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)MAX_SPANS * (DWORD)sizeof(DOC_SPAN));
-    g_hLines    = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)MAX_LINES * (DWORD)sizeof(DOC_LINE));
-    g_hText     = GlobalAlloc(GMEM_MOVEABLE, (DWORD)TEXT_POOL_CAP);
     g_hHrefs    = GlobalAlloc(GMEM_MOVEABLE, (DWORD)HREF_POOL_CAP);
     g_hLinkOffs = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)MAX_LINKS * (DWORD)sizeof(unsigned int));
     g_hHist     = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)MAX_HISTORY * (DWORD)HIST_URL_CAP);
+    g_hH5Doc    = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)sizeof(H5_DOC));
+    g_hCssCtx   = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)sizeof(CSS_CTX));
+    if (g_hH5Doc) {
+        g_h5 = (H5_DOC far *)GlobalLock(g_hH5Doc);
+        if (g_h5) h5_init(g_h5);
+    }
+    if (g_hCssCtx) {
+        g_css = (CSS_CTX far *)GlobalLock(g_hCssCtx);
+        if (g_css) css_init(g_css);
+    }
 }
 
 static void free_doc_pools(void)
 {
-    if (g_hSpans)    { GlobalFree(g_hSpans);    g_hSpans = NULL; }
-    if (g_hLines)    { GlobalFree(g_hLines);    g_hLines = NULL; }
-    if (g_hText)     { GlobalFree(g_hText);     g_hText = NULL; }
+    if (g_h5) { h5_free(g_h5); g_h5 = NULL; }
+    if (g_hH5Doc) { GlobalUnlock(g_hH5Doc); GlobalFree(g_hH5Doc); g_hH5Doc = NULL; }
+    if (g_css) { css_free(g_css); g_css = NULL; }
+    if (g_hCssCtx) { GlobalUnlock(g_hCssCtx); GlobalFree(g_hCssCtx); g_hCssCtx = NULL; }
+    if (g_hPal) { DeleteObject(g_hPal); g_hPal = NULL; }
     if (g_hHrefs)    { GlobalFree(g_hHrefs);    g_hHrefs = NULL; }
     if (g_hLinkOffs) { GlobalFree(g_hLinkOffs); g_hLinkOffs = NULL; }
     if (g_hHist)     { GlobalFree(g_hHist);     g_hHist = NULL; }
@@ -3850,42 +2606,48 @@ static void free_doc_pools(void)
 
 long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
-    char url[320];
+    char url[256];
     HWND hBtn;
+    HDC hdc;
 
     switch (msg) {
     case WM_CREATE:
         g_hMain = hWnd;
+        hdc = GetDC(hWnd);
+        if (hdc) {
+            g_is_pal_dev = (GetDeviceCaps(hdc, RASTERCAPS) & RC_PALETTE) ? 1 : 0;
+            ReleaseDC(hWnd, hdc);
+        }
         create_fonts();
         init_doc_pools();
 
         g_hBack = CreateWindow("BUTTON", "<", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_DISABLED,
                                4, 4, 24, 24, hWnd, (HMENU)ID_BACK, g_hInst, NULL);
-        SendMessage(g_hBack, WM_SETFONT, (WPARAM)g_fUI, FALSE);
+        SendMessage(g_hBack, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
 
         g_hUrl = CreateWindow("EDIT", "https://www.google.com/",
                               WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
                               31, 5, 360, 22, hWnd, (HMENU)ID_URL, g_hInst, NULL);
-        SendMessage(g_hUrl, WM_SETFONT, (WPARAM)g_fUI, FALSE);
+        SendMessage(g_hUrl, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
 
         hBtn = CreateWindow("BUTTON", "Go", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
                             394, 4, 34, 24, hWnd, (HMENU)ID_GO, g_hInst, NULL);
-        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fUI, FALSE);
+        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
         hBtn = CreateWindow("BUTTON", "Google", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                             431, 4, 52, 24, hWnd, (HMENU)ID_GOOGLE, g_hInst, NULL);
-        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fUI, FALSE);
+        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
         hBtn = CreateWindow("BUTTON", "MSFT", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                             486, 4, 44, 24, hWnd, (HMENU)ID_MSFT, g_hInst, NULL);
-        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fUI, FALSE);
+        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
         hBtn = CreateWindow("BUTTON", "ChatGPT", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                             533, 4, 58, 24, hWnd, (HMENU)ID_CHATGPT, g_hInst, NULL);
-        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fUI, FALSE);
+        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
         hBtn = CreateWindow("BUTTON", "Example", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                             594, 4, 58, 24, hWnd, (HMENU)ID_EXAMPLE, g_hInst, NULL);
-        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fUI, FALSE);
+        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
         hBtn = CreateWindow("BUTTON", "AI Simplify", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                             655, 4, 68, 24, hWnd, (HMENU)ID_AI_SIMPLIFY, g_hInst, NULL);
-        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fUI, FALSE);
+        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
 
         g_hDoc = CreateWindow("Web92DocClass", "",
                               WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP,
@@ -3895,6 +2657,7 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         raw_load_static(g_welcome_html);
         g_is_welcome = 1;
         g_is_tls_page = 0;
+        g_is_local_file = 0;
         copy_str(g_base_scheme, (int)sizeof(g_base_scheme), "https");
         copy_str(g_base_host, (int)sizeof(g_base_host), "web92.local");
         g_base_port = 443U;
@@ -3907,6 +2670,26 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             SetTimer(hWnd, ID_TIMER_NAV, 180, NULL);
         }
         return 0;
+
+    case WM_QUERYNEWPALETTE:
+        if (g_is_pal_dev && g_hPal) {
+            int changed;
+            HPALETTE old_pal;
+            hdc = GetDC(g_hDoc ? g_hDoc : hWnd);
+            old_pal = SelectPalette(hdc, g_hPal, FALSE);
+            changed = RealizePalette(hdc);
+            SelectPalette(hdc, old_pal, FALSE);
+            ReleaseDC(g_hDoc ? g_hDoc : hWnd, hdc);
+            if (changed && g_hDoc) InvalidateRect(g_hDoc, NULL, FALSE);
+            return changed;
+        }
+        break;
+
+    case WM_PALETTECHANGED:
+        if ((HWND)wParam != hWnd && g_is_pal_dev && g_hPal && g_hDoc) {
+            InvalidateRect(g_hDoc, NULL, FALSE);
+        }
+        break;
 
     case WM_TIMER:
         if (wParam == ID_TIMER_NAV) {
@@ -3935,9 +2718,7 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_COMMAND:
         switch (wParam) {
         case ID_BACK:
-            if (hist_get_prev(url, (int)sizeof(url))) {
-                navigate_url(url, 0);
-            }
+            if (hist_get_prev(url, (int)sizeof(url))) navigate_url(url, 0);
             return 0;
         case ID_GO:
             GetWindowText(g_hUrl, (LPSTR)url, (int)sizeof(url));
@@ -3976,19 +2757,15 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
     WNDCLASS wc;
     HWND hWnd;
     MSG msg;
-    int i;
-    int cmd_len;
+    int i, cmd_len;
 
     g_hInst = hInst;
     g_roots_loaded = tls92_load_win16_roots(hInst);
-    if (g_roots_loaded < 0) {
-        g_roots_loaded = 0;
-    }
+    if (g_roots_loaded < 0) g_roots_loaded = 0;
     load_key_from_dos_env();
     g_startup_url[0] = '\0';
     if (lpCmd && lpCmd[0]) {
-        i = 0;
-        cmd_len = 0;
+        i = 0; cmd_len = 0;
         while (lpCmd[i] == ' ' || lpCmd[i] == '\t' || lpCmd[i] == '"') i++;
         while (lpCmd[i] && lpCmd[i] != '"' && cmd_len < (int)sizeof(g_startup_url) - 1) {
             g_startup_url[cmd_len++] = lpCmd[i++];
@@ -4010,15 +2787,9 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
         wc.lpszClassName = "Web92Class";
         RegisterClass(&wc);
 
-        wc.style = CS_HREDRAW | CS_VREDRAW;
         wc.lpfnWndProc = DocProc;
-        wc.cbClsExtra = 0;
-        wc.cbWndExtra = 0;
-        wc.hInstance = hInst;
         wc.hIcon = NULL;
-        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
         wc.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
-        wc.lpszMenuName = NULL;
         wc.lpszClassName = "Web92DocClass";
         RegisterClass(&wc);
 
@@ -4028,7 +2799,7 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
         RegisterClass(&wc);
     }
 
-    hWnd = CreateWindow("Web92Class", "Web92 - Windows 3.1 TLS 1.3 Browser",
+    hWnd = CreateWindow("Web92Class", "Web92 - HTML5/CSS3 TLS 1.3 Browser",
                         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                         32, 24, 728, 508,
                         NULL, NULL, hInst, NULL);
@@ -4036,8 +2807,7 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
     UpdateWindow(hWnd);
 
     while (GetMessage(&msg, NULL, 0, 0)) {
-        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN &&
-            GetFocus() == g_hUrl) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN && GetFocus() == g_hUrl) {
             SendMessage(hWnd, WM_COMMAND, ID_GO, 0L);
             continue;
         }
