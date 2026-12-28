@@ -91,7 +91,9 @@ sds_bkt_ok:
 	VMMcall _GetFreePageCount, <0>
 	mov	[dwFreePgs], eax
 
-	VMMcall _GetSysPageCount, <0>
+	; Avoid VMM _GetSysPageCount (0001005Bh): hangs post-init in retail
+	; Win3.1 WIN386.EXE MEM_INFO.ASM under WIN /3 /N /B (Paging=off).
+	xor	eax, eax
 	mov	[dwSysPgs], eax
 
 	pop	ebx
