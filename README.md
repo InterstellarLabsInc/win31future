@@ -1,19 +1,40 @@
 # Windows 3.1 Future Edition (`win31future`)
 
-A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)** source tree compiled with the original 1992 Microsoft 16-bit/32-bit toolchain (`CL.EXE` C 6.0, `MASM` 5.10A/5.10B, `LINK` 5.20, `LINK386`, `RC` 3.10, `XMSMAKE`, `DEVLIB`) inside **DOSBox-X**—reimagined as **Windows 3.1 Future Edition** with a **live `COM2` Gemini AI bridge**, **on-the-fly Dreamware compilation**, a **Windows 95-style Start bar**, a **Wolfenstein-style 3D raycaster**, a **direct Yamaha OPL3 FM synthesizer**, **instant live themes**, and **custom screen savers**.
+A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)** source tree compiled with the original 1992 Microsoft 16-bit/32-bit toolchain (`CL.EXE` C 6.0, `MASM` 5.10A/5.10B, `LINK` 5.20, `LINK4` 5.01.17, `LINK386`, `RC` 3.10, `XMSMAKE`, `DEVLIB`) inside **DOSBox-X**—reimagined as **Windows 3.1 Future Edition** with:
+
+- A **custom `Windows 3.1 Future Edition` boot splash** (`WIN.COM`, `40,604 B`, `560×400` strict `BI_RLE4`)
+- A **true `800×600×256` S3/VESA display driver** (`S3FUT.DRV`, `99,088 B`, 233+ unique RGB colors)
+- **Working 386 Enhanced Mode (`WIN /3 /N /B`)** with two custom Ring-0 VxDs (`LABVXD.386` + `PORTMON.386`) and `PORTVIEW.EXE`
+- A **clean-room 16-bit NE2000 ISA Ethernet + ARP + IPv4 + ICMP + UDP/DNS + TCP/HTTP 1.0 stack** (`net92.c`, zero COM ports, zero IRQs, zero API keys, zero third-party TCP/IP) talking to a local Python HTTP/1.0 server (`gemini_web.py`)
+- **40+ custom Win16 C 6.0 apps**, games, 3D engines, Yamaha OPL3 FM trackers, emulators, dev tools, a Control Panel `.CPL` applet, a Virtual Desktop taskbar, a Dreamware App Store, and Self-Healing Dr. Watson—neatly organized across **6 bottom-row Program Manager groups**
+
+---
 
 ## Screenshots
 
-### Clean Default Boot (Discover Everything Inside Program Manager)
-![Clean Windows 3.1 Boot](docs/clean_boot.png)
+### Custom Boot Splash (`WIN.COM`)
+![Windows 3.1 Future Edition Boot Splash](docs/future_boot_splash.png)
 
-### Live `COM2` Gemini AI + `TASKBAR` + `RAY92` + `FM92` + `THEME92`
-![Live COM2 Gemini ASK](docs/backflip_ask.png)
+### Clean Default Boot (`S3FUT.DRV` 800×600×256, 6 Bottom-Row Groups)
+![Clean Windows 3.1 Future Edition Boot](docs/clean_boot.png)
 
-### Live Dreamware: AI Writes 16-bit C 6.0 → Compiles `DREAM.EXE` → Auto-Launches
-![Live COM2 Dreamware](docs/backflip_dream.png)
+### True 256-Color Rendering (`S3FUT.DRV` + `256COLOR.BMP`)
+![S3FUT.DRV 800x600x256](docs/s3fut_800x600_256.png)
 
-> *In the screenshot above, `GEMINI92.EXE` sent `"a colorful bouncing rainbow circles and retro starfield animation"` over `COM2` → `geminid.py` called live `agy` → Microsoft C 6.0 compiled `DREAM.EXE` (`7,744 B`) on the first try → Windows 3.1 auto-launched it live alongside `[ DREAM ]` on the taskbar.*
+### 3D Engines & Demoscene (`DOOM92`, `VOXEL92`, `SCENE92` + Virtual Desktops)
+![3D & Demoscene Showcase](docs/showcase_3d.png)
+
+### Audio, Oscilloscope & Arcade (`SCOPE92`, `TRACK92`, `TETRIS92`, `CHIP8WIN`)
+![Audio & Arcade Showcase](docs/showcase_arc_audio.png)
+
+### Dev Tools & Visual Dialog Builder (`VBDESIGN`, `WINDEV92`, `RESED92`, `EMU6502`)
+![Dev Tools Showcase](docs/showcase_dev.png)
+
+### NE2000 Internet Suite (`WEB92`, `PING92`, `STORE92`, `AUTOFIX` → `10.0.2.2:8080`)
+![NE2000 Internet Suite](docs/showcase_internet.png)
+
+### 386 Enhanced Mode (`WIN386.EXE` + `PORTMON.386` + `LABVXD.386` + `TASKPRO`)
+![386 Enhanced Mode Showcase](docs/showcase_386_portmon.png)
 
 ---
 
@@ -23,74 +44,87 @@ A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)**
 
 ```bash
 brew install dosbox-x
-# Ensure `agy` CLI is installed and authenticated for live COM2 AI features
+# No API keys needed! Local `agy` CLI powers optional live Gemini HTTP endpoints.
 ```
 
-### 2. Clean Default Boot (Recommended)
+### 2. Clean Default Boot (Standard Mode, `800×600×256` `S3FUT.DRV`)
 
-Opens straight to a spotless `800×600` (`SUPERVGA.DRV`) **Program Manager** with **`Main`** open and **`Accessories`**, **`Games`**, **`1992+ Lab`**, and **`Gemini 1992+`** neatly lined up to discover:
+Opens straight to a spotless **Program Manager** with **`Main`** open and **`Accessories`**, **`Games`**, **`1992+ Lab`**, **`Gemini 1992+`**, **`Future 3D`**, and **`Arcade & Dev`** lined up neatly in one row:
 
 ```bash
 dosbox-x -conf dosbox-run.conf
 ```
 
-### 3. Live `COM2` Gemini + Full Showcase
+### 3. Live NE2000 Internet Showcase (`gemini_web.py` + `dosbox-run-net.conf`)
 
-Starts `geminid.py` (`127.0.0.1:1992` ↔ DOSBox-X `serial2=nullmodem`), opens `TASKBAR.EXE`, `RAY92.EXE`, `FM92.EXE`, `THEME92.EXE`, and `GEMINI92.EXE`, and restores the clean boot config on exit:
+Starts `gemini_web.py` (`127.0.0.1:8080` ↔ guest `10.0.2.2:8080` over emulated NE2000 `0x300` + libslirp), launches `TASKBAR`, `DOOM92`, `VOXEL92`, `TRACK92`, `WEB92`, and `STORE92`, and restores clean `WIN.INI run=` on exit:
 
 ```bash
 ./LAUNCH_DEMO.SH
 ```
 
-*(For manual `COM2` sessions without auto-launching the showcase suite, run `python3 geminid.py` in one terminal and `dosbox-x -conf dosbox-run-gemini.conf` in another, then double-click `Gemini 1992+ → Gemini AI`.)*
+### 4. 386 Enhanced Mode (`WIN /3 /N /B` + `LABVXD.386` + `PORTMON.386`)
+
+```bash
+dosbox-x -conf dosbox-run-386.conf
+```
 
 ---
 
-## What Was Added to Windows 3.1
+## What's Inside
 
-### 1. Live `COM2` Gemini Bridge & Dreamware (`geminid.py`, `GEMINI92.EXE`)
-- **`geminid.py`**: Host-side TCP bridge on `127.0.0.1:1992` talking to DOSBox-X's emulated 16550 UART (`serial2=nullmodem server:127.0.0.1 port:1992 transparent:1`). Uses `COM2` (`0x2F8`, `IRQ3`) to stay completely clear of `COM1` mouse drivers.
-  - `PING` → health check (`PONG|...`)
-  - `ASK|<prompt>` → live Gemini response over serial
-  - `DREAM|<spec>` → generates pure 16-bit Microsoft C 6.0 Win16 code, compiles `C:\WINDOWS\DREAM.EXE` headlessly with `CL.EXE`/`LINK.EXE`/`RC.EXE`, and replies `BUILT|C:\WINDOWS\DREAM.EXE|<bytes>` (with automatic 1-shot retry on compile error)
-  - `NOTE|<text>` → responds to text straight from Notepad
-  - `THEME|<vibe>` → returns 5 hex colors for custom themes
-- **`GEMINI92.EXE`**: Uses genuine 1992 `COMM.DRV` (`OpenComm`/`BuildCommDCB`/`SetCommState`/`ReadComm`/`WriteComm` with `#define USECOMM`), non-blocking `WM_TIMER` polling, Clipboard copy, and automatic `WinExec` launch of newly compiled `DREAM.EXE`. Supports `C:\WINDOWS\GEMCMD.TXT` and `ASK:`/`DREAM:` command-line args.
+### 1. Graphics & Boot Splash (`S3FUT.DRV` & `WIN.COM`)
+- **`win31/drivers/display/8plane/s3fut/` → `windows/SYSTEM/S3FUT.DRV` (`99,088 B`)**: Adapted from `v7vga/` (`v7vga/` untouched) for DOSBox-X `machine=svga_s3`: VESA `INT 10h AX=4F02h` mode init (`800×600×256` default `0103h`), S3 Trio64 `CR38/CR39` unlock, direct `CR35/CR51` 64KB banking across `BANK.INC`, `VGAUTIL.ASM`, `PLYBITM8.ASM` (`SetCurrentBankDL`), and `POLYLINE.ASM`, forced `swcurs_funcs` software cursor, and packed-8bpp `BBLT.ASM` routing. Fixed a sneaky Video-7 leftover in `PLYBITM8.ASM` that caused `-64` scanline bevel shifts.
+- **`win31/core/winoldap/setup/logo/` → `windows/WIN.COM` (`40,604 B`)**: Custom `560×400` strict `BI_RLE4` `VGALOGO.RLE` boot splash (`make_future_logo.py`) repacked cleanly with `win.cnf` + `vgalogo.lgo`.
 
-### 2. Alternate-Timeline Desktop & Media (`lab1992/`)
-- **`TASKBAR.EXE`** — Windows 95-style bottom bar (`WS_EX_TOPMOST`) with a cascading **`Start`** popup menu, live `TOOLHELP.DLL` task buttons (click to focus/restore), free RAM counter, `COM` link LED, and uptime clock.
-- **`THEME92.EXE`** — Instant `SetSysColors` / `WM_SYSCOLORCHANGE` switcher (`Win 3.1 Classic`, `Win95 Teal`, `Hot Dog Stand 2`, `Dracula 1992`, `Amber VT220`, `Matrix Phosphor`, `Blueprint`).
-- **`RAY92.EXE`** — Fixed-point 16-bit C 6.0 Wolfenstein-style 3D DDA raycaster with colored corridor shading, live top-right minimap, and `WASD`/Arrow controls.
-- **`FM92.EXE`** — Direct Yamaha OPL3 (`0x388`/`0x389`) FM hardware synthesizer with a clickable 12-note keyboard and demo arpeggio.
-- **`SSMATRIX.SCR` & `SSLIFE.SCR`** — Fullscreen Windows 3.1 screen savers (`DESCRIPTION 'SCRNSAVE : ...'`): falling green Matrix rain and Conway's Game of Life.
-- **`dream.c`** — Live sample app generated by Gemini over `COM2` (`Rainbow Circles & Starfield`), compiled cleanly on try #1 into a `7,744 B` Win16 `.EXE`.
+### 2. 386 Enhanced Mode Cracked (`WIN386.EXE` + Ring-0 VxDs)
+- **Root cause of the `INT 6` (`#UD`) crash loop**:
+  1. `win31/win386r/vxd/vmd/INT33.ASM` executed a stray `pop es` at `Int33_RI_Abort_Load` when duplicate `mouse=*vmd` + `device=*vmd` triggered `BX=Duplicate_Device_ID`, corrupting the near return address. Removed the stray `pop es`, rebuilt `VMD.386`, and repacked `WIN386.EXE` (`544,789 B`) via `DEVLIB.EXE`.
+  2. `windows/SYSTEM.INI` `[386Enh]` was missing `device=*dosmgr`, `device=*blockdev`, and `device=*biosxlat` (causing `DOSMGR 0015:0005` under `ems=true` / stalling under `ems=false`), and had duplicate `device=*vmd`.
+  3. Commented out `timer=timer.drv` in `[drivers]` so Enhanced Mode boots popup-free without requiring `VTDAPI.386`.
+- **`PORTMON.386` (`5,369 B`, Device ID `0x7A1A`)**: Ring-0 VxD (`lab1992/portmon/`) using `Install_IO_Handler` to count live IN/OUT hits on VGA `3C8h/3C9h`, OPL3 `388h/389h`, PIT `40h`, and KBD `60h`, exposing `PM_API` (`INT 2Fh AX=1684h BX=7A1Ah`).
+- **`LABVXD.386` (`4,688 B`, Device ID `0x7A19`)**: Ring-0 VxD (`lab1992/labvxd/`) tracking `Create_VM`/`Destroy_VM` and exposing `Get_System_Time` via `PM_API`.
+- **`PORTVIEW.EXE` (`11,616 B`)**: Live dashboard displaying Enhanced vs Standard Mode status, `PORTMON.386` 6-port counters/bar graph + OPL3 probe, and `LABVXD.386` stats.
 
-### 3. Original 1992 Source Modifications
-Direct edits compiled back into genuine March 1992 Windows 3.1 binaries:
+### 3. Clean-Room NE2000 Internet Suite (`gemini_web.py`, `net92.c`)
+**Zero COM ports. Zero API keys. Zero external TSRs or third-party TCP/IP code.**
+- **`gemini_web.py`**: Local threaded HTTP/1.0 server on `127.0.0.1:8080` (guest `10.0.2.2:8080`). Always sends `Content-Length` + `Connection: close`. Routes: `GET /`, `GET /ping`, `GET /status`, `GET /ask?q=...`, `POST /ask`, `GET /store`, `POST /store` (`name|spec` → compiles `windows/<NAME>.EXE` via DOSBox-X C 6.0), `GET /autofix`, `POST /fix` (`file|fault` → patches via local `agy -p`, compiles preserving `.def`, restores on failure).
+- **`lab1992/net92.h` + `net92.c`**: Clean-room 16-bit C 6.0 `-AM` polling NE2000 (`0x300`, MAC `AC:DE:48:31:19:92`, word-mode DMA, RX ring `0x4C..0x7F`, zero IRQs) + ARP + IPv4 + ICMP Echo + UDP/DNS + TCP/HTTP 1.0 client library (`DGROUP ~4.2 KB`).
+- **`WEB92.EXE`**: HTTP/1.0 browser with URL bar, `Go`, `Home`, `Status`, `Ping`, `Example`, and basic HTML tag/entity renderer.
+- **`PING92.EXE`**: ICMP ping utility with `10.0.2.2`, `10.0.2.3`, `1.1.1.1` presets and hostname DNS resolution.
+- **`STORE92.EXE`**: Dreamware App Store 1992 with 6 one-click apps (`SNAKEPRO`, `UNITCONV`, `STOPW92`, `DICEROLL`, `COLPICK`, `ASCIIPAD`) + custom build box sending `POST /store` over HTTP and auto-launching the compiled `.EXE`.
+- **`AUTOFIX.EXE` + `BUGGY.EXE`**: Self-Healing Dr. Watson monitoring `TOOLHELP` `NotifyRegister(NF_RIP)` with 1-click `POST /fix` patch & relaunch over HTTP.
+- **`GEMINI92.EXE`**: HTTP/1.0 AI copilot (`POST /ask`, `POST /store`, `GET /ping`).
 
-| File | Change |
+### 4. Program Manager Groups (6 Neat Bottom-Row Groups)
+
+| Group | Apps |
 |---|---|
-| `win31/apps/notepad/` (`NOTEPAD.C`, `NOTEPAD.H`, `messages/usa/NOTEPAD.RC`) | Added top-level **`&Gemini`** menu (`Ask Gemini (COM1) [F6]`, `Dream App From Note`, `Word/Line Stats`) launching `GEMINI92.EXE` directly from Microsoft Notepad |
-| `win31/core/shell/progman/PMCOMMAN.C` | Custom `ShellAbout` banner: `"Windows 3.1 RTM Source Lab (1992+ Build)"` |
-| `win31/apps/clock/CLOCK.C` | Live free-memory readout `[XXXXK free]` in Clock's title bar |
-| `win31/apps/calc/SCIMENU.C` | Updated About credit: `"Enhanced 1992 Source Lab Build"` |
-| `win31/apps/games/winmine/STRINGS.INC` | Updated Minesweeper credit line with `(1992 Source Lab)` |
+| **Main** *(open by default)* | File Mgr, Control (`FUTURECP.CPL` inside!), Print Mgr, Clipbrd, PIF Edit, Dr Watson, SysEdit, DOS Box |
+| **Accessories** | Write, Paint, Notepad (`Ctrl+G` + `&Gemini` HTTP), Calc (live `HEX/DEC/OCT/BIN`), Clock, Calendar, Cardfile, CharMap, Terminal, Recorder, Packager |
+| **Games** | Minesweeper (`F9` X-Ray toggle), Solitaire |
+| **1992+ Lab** | `CUBE3D`, `PLASMA`, `SPYPRO`, `TIMETRVL`, `NEINSPEC`, `WASM16`, `ICONED`, `ASM16`, `CRTSHADE`, `PLAY92`, `GPFTEST`, `FONTDUAL` |
+| **Gemini 1992+** | `GEMINI92`, `WEB92`, `PING92`, `STORE92`, `AUTOFIX`, `BUGGY`, NotepadAI, `TASKBAR` (Virtual Desktops `[1][2][3][4]`), `THEME92`, `TASKPRO`, `MSGSPY92`, `LOUPE92`, `PORTVIEW` |
+| **Future 3D** | `DOOM92`, `VOXEL92`, `TRACE92`, `RAY92`, `SAND92`, `SCENE92`, `FRACT92`, `PHYS92`, `LIFELAB`, `SSFIRE.SCR`, `SSMATRIX.SCR`, `SSLIFE.SCR` |
+| **Arcade & Dev** | `TETRIS92`, `SNAKE92`, `ASTRO92`, `PONG92`, `TRACK92` (4-ch OPL3 tracker), `MOD92` (`waveOut` synth), `SCOPE92` (20Hz phosphor scope), `FM92`, `CHIP8WIN`, `EMU6502`, `WINDEV92` (self-hosted C 6.0 IDE), `VBDESIGN` (VB1 Mini), `RESED92`, `HEXDIFF`, `SORT92` |
 
-### 4. Earlier `1992+ Lab` Win16 Suite & Custom Ring-0 VxD
-- **`LABVXD.386`** (`lab1992/labvxd/`): Custom 32-bit Ring-0 VxD (Device ID `0x7A19`) tracking `Create_VM`/`Destroy_VM` and exposing a `PM_API` (`INT 2Fh`, `AX=1684h`, `BX=7A19h`) backed by `VMMcall Get_System_Time`.
-- **12 Win16 C 6.0 Apps**: `CUBE3D.EXE` (Z-buffered bottom-up DIB 3D cube), `PLASMA.EXE` (palette-cycling plasma), `SPYPRO.EXE` (`TOOLHELP` heap/task profiler + `LABVXD` call stub), `TIMETRVL.EXE` (`WH_JOURNALRECORD`/`PLAYBACK` + `.TRP` save/load), `NEINSPEC.EXE` (Win16 `NE` header & hex viewer), `WASM16.EXE` (minimal WebAssembly MVP interpreter loading `DEMO.WASM`), `ICONED.EXE` (16×16 `BMP`/`ICO` editor), `ASM16.EXE` (16-bit stepper + runnable DOS `.COM` emitter), `CRTSHADE.EXE` (phosphor/scanline/Floyd-Steinberg demo), `PLAY92.EXE` (SB16 WAV + OPL3 `CANYON.MID` player), `GPFTEST.EXE` (`TOOLHELP` `NotifyRegister` / Dr. Watson tester), `FONTDUAL.EXE` (TrueType vs. `.FON` comparison).
+### 5. Classic 1992 Source Modifications
+| Component | Change |
+|---|---|
+| `win31/core/shell/progman/PMCOMMAN.C` | Future Edition `ShellAbout` branding |
+| `win31/apps/notepad/` (`NOTEPAD.C`, `NOTEPAD.H`, `NOTEPAD.RC`) | `&Gemini` HTTP menu + `Ctrl+G` Go-To-Line modal dialog (`EM_LINEINDEX`) |
+| `win31/apps/calc/` (`SCIDRAW.C`, `SCIMAIN.C`, `SCIDISP.C`, `SCIMENU.C`) | Live recessed `HEX/DEC/OCT/BIN` readout strip + About credit |
+| `win31/apps/games/winmine/` (`MAIN.C`, `STRINGS.INC`) | `F9` X-Ray mine toggle (`[X-RAY]` title tag) + credit line |
+| `win31/apps/clock/CLOCK.C` | Live `[XXXXK free]` title readout |
+| `lab1992/futurecp.c` → `windows/SYSTEM/FUTURECP.CPL` | Native Control Panel `.CPL` DLL applet (`CPlApplet`) showing mode, res, mem, tasks, `NE2000 / HTTP` status, and quick-launch buttons |
 
 ---
 
-## Display Drivers & Known Limits
-
-| Driver / Mode | Status |
-|---|---|
-| `SUPERVGA.DRV` (`800×600`, 16-color) | **Default**, verified live with screenshots and `./VERIFY.SH` |
-| `VGA.DRV` (`640×480`, 16-color) | Verified live (`BOOTLOG.TXT`) |
-| `V7VGA.DRV` (Video7 256-color) | Compiles cleanly (`97 KB`) and passes `BOOTLOG.TXT`; garbles in DOSBox-X `svga_s3` because `INT 10h AH=6F05` isn't emulated |
-| `WIN386.EXE` (`WIN /3 /N /B`) | `WIN386.EXE` (`532 KB`), `VMM.386`, 28 core VxDs, `WINOA386.MOD`, `VGA.3GR`, `PIFEDIT.EXE`, `CPWIN386.CPL`, and `LABVXD.386` all compile cleanly and reach the `PAGEFILE` VxD callout before DOSBox-X hits `#UD` (`INT 6`) on `core=normal` / stalls on `core=dynamic` |
-| Parallels Desktop 27.1.0 (`arm64`) | Even with `-d win-311`, Parallels forces `efi-arm64` / `type=arm` (`MonitorArm`) on Apple Silicon—use DOSBox-X for genuine x86 Win16 execution |
+## Known Limits (Honest Notes)
+- **External ICMP / TCP via libslirp**: Inside DOSBox-X 2026.12.01 `libslirp 4.9.9` on unprivileged macOS, `PING 10.0.2.2`, `PING 10.0.2.3`, `DNS example.com` (`172.66.147.243`), and all HTTP/1.0 requests to `10.0.2.2:8080` succeed live; external `PING 1.1.1.1` is dropped by unprivileged libslirp, and external `HTTP GET example.com` emitted a verified valid TCP SYN without receiving a `SYN+ACK` from libslirp in this environment.
+- **`VTDAPI.386`**: Not shipped in the source tree, so `timer=timer.drv` is commented out in `windows/SYSTEM.INI` for popup-free `WIN /3` boot (`SNDBLST2.DRV` waveOut and direct OPL3 `0x388/0x389` audio remain active).
+- **`S3FUT.DRV`**: Verified extensively at `800×600×256` in both Standard and Enhanced Mode; `640×480` / `1024×768` modes were not separately screenshot-tested. Uses software-blt `SRCCOPY`/pattern fills (fast inside DOSBox-X).
+- **Apple Silicon Parallels**: Parallels forces `arm64`—use DOSBox-X for genuine x86 Win16/Win386 execution.
 
 ---
 
@@ -100,6 +134,6 @@ Direct edits compiled back into genuine March 1992 Windows 3.1 binaries:
 ./VERIFY.SH
 ```
 
-Checks every compiled OS/app/lab binary in `windows/` and `windows/SYSTEM/` and runs a headless Standard Mode `800×600` boot verifying `LoadSuccess = DISPLAY.drv`, `LoadSuccess = progman.exe`, and `INITDONE=TSRQuery`.
+Checks all compiled OS/app/lab/Wave-2 `.EXE`, `.SCR`, `.CPL`, `.DRV`, `.386`, and `.GRP` files, validates `gemini_web.py` syntax, asserts zero `[serial]`/`serial1`/`serial2` in run configs, and runs headless **Standard Mode (`S3FUT.DRV`)** and **386 Enhanced Mode (`WIN386.EXE` + `LABVXD.386` + `PORTMON.386`)** boot tests.
 
-*Note: This repository commits our authored build shims, modified 1992 source files, `lab1992/` suite, `geminid.py`, docs, and screenshots—keeping copyrighted/vendor unedited binaries and build artifacts out of git history.*
+*This repository commits our authored build shims, modified 1992 source files, `lab1992/` suite, `gemini_web.py`, docs, and screenshots—keeping vendor/unedited binaries out of git history.*

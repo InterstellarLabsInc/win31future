@@ -10,7 +10,10 @@ lab1992/*.EXE
 lab1992/*.exe
 lab1992/*.SCR
 lab1992/*.scr
+lab1992/*.CPL
+lab1992/*.cpl
 lab1992/labvxd/*.386
+lab1992/portmon/*.386
 win31/win386r/*.386
 win31/win386r/WIN386.EXE
 win31/logs/
