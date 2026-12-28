@@ -68,7 +68,7 @@ static void send_cmd(const char *cmd) {
     g_rx[0] = 0;
     WriteComm(g_com, wire, lstrlen(wire));
     g_waiting = 1;
-    lstrcpy(g_status, "Waiting for Gemini over COM1...");
+    lstrcpy(g_status, "Waiting for Gemini over serial...");
     InvalidateRect(g_hWnd, NULL, TRUE);
 }
 
@@ -81,15 +81,15 @@ static void handle_reply(char *raw) {
 
     if (strncmp(raw, "READY|", 6) == 0) {
         g_online = 1;
-        lstrcpy(g_status, "COM1 LINK ONLINE");
+        wsprintf(g_status, "%s LINK ONLINE", (LPSTR)g_port_name);
         set_out(raw + 6);
     } else if (strncmp(raw, "PONG|", 5) == 0) {
         g_online = 1;
-        lstrcpy(g_status, "COM1 LINK ONLINE");
+        wsprintf(g_status, "%s LINK ONLINE", (LPSTR)g_port_name);
         set_out(raw + 5);
     } else if (strncmp(raw, "ANS|", 4) == 0) {
         g_online = 1;
-        lstrcpy(g_status, "Reply received via COM1");
+        wsprintf(g_status, "Reply received via %s", (LPSTR)g_port_name);
         set_out(raw + 4);
     } else if (strncmp(raw, "BUILT|", 6) == 0) {
         char path[80];
@@ -268,7 +268,7 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     wc.lpszMenuName = NULL;
     wc.lpszClassName = "Gemini92Class";
     RegisterClass(&wc);
-    hWnd = CreateWindow("Gemini92Class", "GEMINI92 AI Copilot & Dreamware (COM1)",
+    hWnd = CreateWindow("Gemini92Class", "GEMINI92 - Windows 3.1 Future Edition",
         WS_OVERLAPPEDWINDOW, 18, 24, 415, 265, NULL, NULL, hInst, NULL);
     ShowWindow(hWnd, nShow);
     UpdateWindow(hWnd);

@@ -15,6 +15,6 @@ STRINGTABLE
     ID_MSG_INTER,    "You have the fastest time for intermediate level.\nPlease type your name."
     ID_MSG_EXPERT,   "You have the fastest time for expert level.\nPlease type your name."
     ID_MSG_VERSION,  "Minesweeper"
-    ID_MSG_CREDIT,   "by Robert Donner & Curt Johnson (1992 Source Lab)"
+    ID_MSG_CREDIT,   "by Robert Donner & Curt Johnson (Future Edition)"
   END
 

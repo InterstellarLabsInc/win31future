@@ -54,7 +54,7 @@ BEGIN
 
     POPUP   "&Gemini"
         BEGIN
-            MENUITEM    "&Ask Gemini (COM1)\tF6", M_GEMINI_ASK
+            MENUITEM    "&Ask Gemini (COM2)\tF6", M_GEMINI_ASK
             MENUITEM    "&Dream App From Note",   M_GEMINI_DREAM
             MENUITEM    SEPARATOR
             MENUITEM    "&Word/Line Stats",       M_GEMINI_STATS

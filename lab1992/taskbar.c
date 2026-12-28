@@ -155,8 +155,8 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         case IDM_WINMINE: WinExec("WINMINE.EXE", SW_SHOW); break;
         case IDM_SOL:     WinExec("SOL.EXE", SW_SHOW); break;
         case IDM_ABOUT:
-            ShellAbout(hWnd, "Windows 3.1 (1992+ Alternate Timeline)",
-                "Start Bar + COM1 Gemini Dreamware + 3D Raycaster + OPL3 Synth", NULL);
+            ShellAbout(hWnd, "Windows 3.1 Future Edition",
+                "Start Bar + COM2 Gemini Dreamware + 3D Raycaster + OPL3 Synth", NULL);
             break;
         }
         return 0;

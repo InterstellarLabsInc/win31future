@@ -1,6 +1,6 @@
-# win31future — Windows 3.1 RTM (March 1992) + Live COM2 Gemini & Dreamware
+# Windows 3.1 Future Edition (`win31future`)
 
-A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)** source tree compiled with the original 1992 Microsoft 16-bit/32-bit toolchain (`CL.EXE` C 6.0, `MASM` 5.10A/5.10B, `LINK` 5.20, `LINK386`, `RC` 3.10, `XMSMAKE`, `DEVLIB`) inside **DOSBox-X**—pushed into an alternate timeline with a **live `COM2` Gemini AI bridge**, **on-the-fly Dreamware compilation**, a **Windows 95-style Start bar**, a **Wolfenstein-style 3D raycaster**, a **direct Yamaha OPL3 FM synthesizer**, **instant live themes**, and **custom screen savers**.
+A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)** source tree compiled with the original 1992 Microsoft 16-bit/32-bit toolchain (`CL.EXE` C 6.0, `MASM` 5.10A/5.10B, `LINK` 5.20, `LINK386`, `RC` 3.10, `XMSMAKE`, `DEVLIB`) inside **DOSBox-X**—reimagined as **Windows 3.1 Future Edition** with a **live `COM2` Gemini AI bridge**, **on-the-fly Dreamware compilation**, a **Windows 95-style Start bar**, a **Wolfenstein-style 3D raycaster**, a **direct Yamaha OPL3 FM synthesizer**, **instant live themes**, and **custom screen savers**.
 
 ## Screenshots
 

@@ -654,7 +654,7 @@ ACPCallHelp:
 	  char szTitle[40];
 
       	  LoadString(hAppInstance, IDS_APPTITLE, szTitle, sizeof(szTitle));
-      	  if (ShellAbout(hwndProgman, szTitle, "Windows 3.1 RTM Source Lab (1992+ Build)", NULL) == -1)
+      	  if (ShellAbout(hwndProgman, szTitle, "Windows 3.1 Future Edition", NULL) == -1)
 	      MessageBox(hwndProgman, szOOMExitMsg, szOOMExitTitle, MB_ICONHAND | MB_SYSTEMMODAL | MB_OK);
 	  break;
 	  }

@@ -230,7 +230,7 @@ MappingDone:
 
         case IDM_ABOUT:
             /* Start the About Box.                                       */
-            if(ShellAbout(hgWnd, rgpsz[IDS_CALC], "Enhanced 1992 Source Lab Build", LoadIcon(hInst, (LPSTR)"SC")) == -1)
+            if(ShellAbout(hgWnd, rgpsz[IDS_CALC], "Windows 3.1 Future Edition", LoadIcon(hInst, (LPSTR)"SC")) == -1)
 	    	MemErrorMessage();
 	
             break;
