@@ -1,5 +1,5 @@
 NAME         GEMINI92
-DESCRIPTION  'Live COM1 Gemini AI Copilot & Dreamware Studio'
+DESCRIPTION  'Live HTTP Gemini AI Copilot & Dreamware Studio'
 EXETYPE      WINDOWS
 STUB         'WINSTUB.EXE'
 CODE         PRELOAD MOVEABLE DISCARDABLE
