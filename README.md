@@ -21,8 +21,12 @@ A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)**
 ![WEB92 live JS92 interactive DOM/CSSOM/Console showcase](docs/web92_js_test.png)
 
 ### Live Native TLS 1.3 + X.509 (`WEB92.EXE` → `https://www.google.com/`)
-*Green padlock `TLS 1.3 X.509 OK | HTTP 200 | 90567 B | DOM 82 CSS 190` — live Google homepage over native 16-bit TLS 1.3 verified against GTS Root R1.*
-![WEB92 live HTTPS www.google.com with X.509 OK](docs/web92_google_x509.png)
+*Green padlock `TLS 1.3 X.509 OK | HTTP 200 | 90515 B | DOM 82 CSS 186` — live Google homepage with its real colored **`272×92` PNG wordmark** (`2,478 B`, fetched live over X.509 TLS 1.3 and decoded in zero-DGROUP far memory via `png92.c`), crisp top-right `Gmail / Images / Sign in` bar, borderless centered search table, and spaced footer links (verified against GTS Root R1).*
+![WEB92 live HTTPS www.google.com with X.509 OK and live PNG logo](docs/web92_google_x509.png)
+
+### Live Google Search Response (`WEB92.EXE` → `https://www.google.com/search?q=windows+3.1`)
+*Honest live response over `TLS 1.3 X.509 OK | HTTP 200 | 449 B | DOM 11 CSS 0`: Google Search gates results behind a `<noscript>` `/httpservice/retry/enablejs` redirect challenge. Web92 displays an honest status card without bypassing anti-bot or JavaScript verification checks.*
+![WEB92 live Google Search enablejs response](docs/web92_google_search.png)
 
 ### Live Native TLS 1.3 + X.509 (`WEB92.EXE` → `https://www.microsoft.com/en-us/`)
 *Green padlock `TLS 1.3 X.509 OK | HTTP 200 | 196608 B+ | DOM 769 CSS 0` — live Microsoft homepage verified against DigiCert Global Root G2.*
@@ -117,8 +121,8 @@ dosbox-x -conf dosbox-run-386.conf  # 386 Enhanced Mode (all 5 Ring-0 VxDs, core
 
 ## Core Architecture Highlights
 
-### 1. Native 16-bit HTML5 DOM + CSS3/Flexbox Engine (`WEB92.EXE`)
-Built in pure ANSI C89 (`lab1992/html5_92.{h,c}` + `lab1992/css92.{h,c}` + `lab1992/web92.{c,def}`), compiled with MSC 6.0 `-AM` into **`WEB92.EXE` (`184,736 B`)** with static DGROUP `0xA410` (`42,000 B` + `4 KB` heap + `12 KB` stack = **57.0 KB**, `7,152 B` headroom below the 64 KB Win16 segment limit; `HTML5_92_TEXT` and `CSS92_TEXT` marked `LOADONCALL`). Every pool lives in far `GlobalAlloc` memory strictly `< 64 KB`.
+### 1. Native 16-bit HTML5 DOM + CSS3/Flexbox + PNG Engine (`WEB92.EXE`)
+Built in pure ANSI C89 (`lab1992/html5_92.{h,c}` + `lab1992/css92.{h,c}` + `lab1992/png92.{h,c}` + `lab1992/web92.{c,def}`), compiled with MSC 6.0 `-AM` into **`WEB92.EXE` (`288,560 B`)** with static DGROUP `0xB590` (`46,480 B` + `4 KB` heap + `12 KB` stack = **`62,864 B`**, `2,672 B` headroom below the 64 KB Win16 segment limit; `HTML5_92_TEXT`, `CSS92_TEXT`, `PNG92_TEXT`, `JS92_TEXT`, and `JS92DOM_TEXT` marked `LOADONCALL`). Every pool and image buffer lives in far `GlobalAlloc` memory strictly `< 64 KB`.
 
 - **HTML5 Tokenizer & DOM (`HTML5_92.OBJ`, `16,675 B`)**
   - Limits: `1,024` DOM nodes, `1,600` attributes, `48 KB` text pool, `32 KB` attribute pool, `48 KB` `<style>` CSS capture, `71` tag IDs.
@@ -134,9 +138,10 @@ Built in pure ANSI C89 (`lab1992/html5_92.{h,c}` + `lab1992/css92.{h,c}` + `lab1
   - **Native `JS92` JavaScript Engine (ES5 + essential ES6 subset):** `js92.h/.c` + `js92dom.h/.c` (plus standalone `JS92.EXE` REPL/IDE). Supports `var`/`let`/`const`, closures, hoisting, arrow functions (`=>`), template literals, `if`/`while`/`do`/`for`/`for..of`/`for..in`/`switch`/`try`/`catch`/`throw`/`finally`, `Math`, `Date.now()`, `JSON.parse`/`stringify`, `String` methods, `Array.map`/`filter`/`reduce`/`forEach`, getter/setter hooks, and a 200,000-step gas guard. Live DOM/CSSOM/event bindings inside `WEB92.EXE` (`getElementById`, `querySelector`/`All`, `createElement`, `textContent`, `style.*`, `classList`, `appendChild`, `addEventListener('click')`, `onclick`, `setTimeout`/`setInterval`, `Console` drawer, auto-enabled for local `file://` pages and opt-in `JS:ON` toggle for external sites).
   - **Honest `JS92` limits:** Uses 32-bit signed `long` integers (zero FPU / zero `WIN87EM.DLL`), no `class`/`extends`, destructuring, spread/rest, `Promise`/`async`/`await`, generators, `Map`/`Set`/`Symbol`, `import`/`export`, or `RegExp`; external sites with large minified ES2025 bundles default to `JS:off`.
   - **No external CSS (`<link rel="stylesheet">`) fetching** — only `<style>` blocks inside the fetched document and inline `style=""` attributes are parsed.
-  - **No remote image fetching** — `<img>` renders as a labeled placeholder box honoring `width`/`height`/`alt`.
-  - **192 KB raw HTML buffer cap** (`6 × 32 KB` paged `GlobalAlloc`); larger responses truncate cleanly with `+trunc` / `B+` in the status bar.
-  - **Minor real-world layout quirks observed visually**: On `www.google.com`, the far-right vertical Sign-in button clips slightly inside its narrow flex slot and adjacent footer links lack horizontal spacing; on `www.microsoft.com` and `chatgpt.com`, most styling lives in external stylesheets so `CSS 0` is reported while DOM/headings/links/buttons render cleanly.
+  - **Live `<img src>` PNG fetching & decoding (`png92.h/.c`, `PNG92_TEXT` `7,624 B`, `0 B` DGROUP):** Reuses the RFC 1950/1951 DEFLATE (stored/fixed/dynamic Huffman, 32 KB far window) and PNG filter `0..4` decoder from `map92.c` across color types `0/2/3/4/6` plus `tRNS` compositing over white, outputting a bottom-up 8bpp Windows DIB (`BITMAPINFOHEADER` + `256 RGBQUAD` + DWORD-aligned scanlines) rendered via `StretchDIBits`. Up to 2 remote PNGs (`<= 32 KB` each, skipped on pages `> 120 KB`) are fetched over X.509-verified TLS 1.3; dominant `PLTE` accent colors are injected into `g_hPal` so brand logos render crisply on 8-bit SVGA. Non-PNG/oversized/missing images fall back cleanly to `[alt]` boxes.
+  - **HTML layout polish & form submit:** Tables default to borderless unless explicit CSS `border` or HTML `border="1"` (`>0`) is present (preserving bordered data tables like `TEST_CSS.HTM`), honor `width`%, `align`, `bgcolor`, `cellpadding`, and `<center>`, scope CSS custom properties strictly to `:root`, reject 3+-class dark-mode selectors instead of silently dropping classes, support `white-space: nowrap`, `float: right`, and `position: absolute; right: 0` (rendering Google's top-right `Gmail / Images / Sign in` bar cleanly on one row), space adjacent inline `<a>` elements cleanly in footers, and detect `<form action="...">` for submit navigation.
+  - **Live Google Search note:** Navigating to `https://www.google.com/search?q=windows+3.1` succeeds over `TLS 1.3 X.509 OK` (`HTTP 200`), but Google responds with a JS-required `/httpservice/retry/enablejs` redirect challenge inside `<noscript>`. Web92 honestly displays a fallback notice card rather than attempting to bypass anti-bot or JavaScript verification gates.
+  - **192 KB raw HTML buffer cap** (`6 × 32 KB` paged `GlobalAlloc`); larger responses truncate cleanly with `+trunc` / `B+` in the status bar. On `www.microsoft.com` and `chatgpt.com`, most styling lives in external stylesheets so `CSS 0` is reported while DOM/headings/links/buttons render cleanly.
 
 ### 2. Zero-Trust X.509 v3 + `CertificateVerify` + `ROOTS92.RES`
 - **`lab1992/x509_92.{h,c}` (`X509_92.OBJ`, `19,562 B`)**: Strict ASN.1/DER parser, overflow-free 32-bit-limb CIOS Montgomery big-int math (up to 4096-bit), RSA-2048/4096 PKCS#1 v1.5 + RSASSA-PSS (SHA-256/384/512), ECDSA P-256/P-384, Ed25519 cert signatures, RFC 6125 SAN/wildcard matching, and DOS RTC validity checks (`INT 21h AH=2Ah/2Ch`).
@@ -168,7 +173,7 @@ Legend for verification status:
 - **Build**: Built with 0 errors/warnings under MSC 6.0 / LINK 5.20 / RC 3.10 and NE-verified + deployed identically to `windows/` and `win31/build/nodebug/`; live interactive GUI/broker session not yet executed.
 
 ### Core Web, Crypto & X.509 Upgrades (5)
-1. **`WEB92.EXE`** *(upgraded, `184,736 B`)* — HTML5 DOM + CSS3/Flexbox engine, `X.509 OK`, `AI Simplify`, `file://` local HTML5 (`Live`: `TEST_CSS.HTM`, `google.com`, `microsoft.com`, `chatgpt.com`).
+1. **`WEB92.EXE`** *(upgraded, `288,560 B`)* — HTML5 DOM + CSS3/Flexbox + `JS92`/`JS92DOM` + live `png92` PNG engine, `X.509 OK`, `AI Simplify`, `file://` local HTML5 (`Live`: `TEST_CSS.HTM`, `TEST_JS.HTM`, `google.com` w/ live `272×92` PNG logo, `google.com/search?q=windows+3.1` honest `enablejs` notice, `microsoft.com`, `chatgpt.com`).
 2. **`GEMINI92.EXE`** *(upgraded, `125,520 B`)* — Direct Gemini REST API over TLS 1.3 + `X.509 OK` (`Live`: dummy-key `HTTP 400` JSON parsed, zero leaks).
 3. **`WINUPD92.EXE`** *(new/upgraded, `126,096 B`)* — OTA updater with SHA-256 + real `ed25519_verify` + `X.509 OK` (`Live`: `SELFTEST` & `CHECK`).
 4. **`CRYPT92.EXE`** *(`34,720 B`)* — PGP-style X25519 / passphrase HKDF + chunked ChaCha20-Poly1305 `.C92`/`.ASC` file encryptor (`Host+Build`: X.509/Ed25519/RSA-PSS 41/41 host tests + MSC 6.0).

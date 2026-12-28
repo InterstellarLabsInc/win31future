@@ -129,6 +129,12 @@ typedef void *HGLOBAL;
 #define H5_ATTR_DATA        15
 #define H5_ATTR_HIDDEN      16
 #define H5_ATTR_ONCLICK     17
+#define H5_ATTR_BORDER      18
+#define H5_ATTR_ALIGN       19
+#define H5_ATTR_BGCOLOR     20
+#define H5_ATTR_CELLPADDING 21
+#define H5_ATTR_ACTION      22
+#define H5_ATTR_NAME        23
 
 typedef struct {
     unsigned int  parent;

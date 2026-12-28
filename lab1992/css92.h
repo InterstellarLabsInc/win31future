@@ -52,6 +52,13 @@
 #define CSS_SF_M_AUTO_LR  0x40
 #define CSS_SF_HIDDEN     0x80
 
+/* Extra style flags (CSS_STYLE.extra_flags) */
+#define CSS_EF_NOWRAP      0x01
+#define CSS_EF_FLOAT_RIGHT 0x02
+#define CSS_EF_FLOAT_LEFT  0x04
+#define CSS_EF_POS_ABS     0x08
+#define CSS_EF_RIGHT_ZERO  0x10
+
 /* Font IDs for GDI / measurement */
 #define CSS_FONT_BODY     0
 #define CSS_FONT_BOLD     1
@@ -84,6 +91,7 @@
 #define CSS_SPF_LINK      0x01
 #define CSS_SPF_UNDERLINE 0x02
 #define CSS_SPF_STRIKE    0x04
+#define CSS_SPF_FIXED_Y   0x08
 
 typedef struct {
     unsigned char r;
@@ -139,6 +147,7 @@ typedef struct {
     unsigned char gap;
     unsigned char flex_grow;
     unsigned char flags;
+    unsigned char extra_flags;
     unsigned char line_h_pct;
     int           width_px;
     int           width_pct;
@@ -180,6 +189,7 @@ typedef struct {
 typedef int          (H5_CALL *CSS_MEASURE_FN)(unsigned char font_id, const char H5_FAR *s, int len);
 typedef int          (H5_CALL *CSS_LINE_H_FN)(unsigned char font_id);
 typedef unsigned int (H5_CALL *CSS_ADD_LINK_FN)(const char H5_FAR *raw_href);
+typedef unsigned char (H5_CALL *CSS_ADD_IMG_FN)(const char H5_FAR *raw_src, int w, int h);
 
 typedef struct {
     HGLOBAL h_vars;
@@ -221,6 +231,7 @@ typedef struct {
     CSS_MEASURE_FN  measure_fn;
     CSS_LINE_H_FN   line_h_fn;
     CSS_ADD_LINK_FN add_link_fn;
+    CSS_ADD_IMG_FN  add_img_fn;
 } CSS_CTX;
 
 int  css_init(CSS_CTX H5_FAR *ctx);
@@ -228,6 +239,8 @@ void css_free(CSS_CTX H5_FAR *ctx);
 int  css_lock(CSS_CTX H5_FAR *ctx);
 void css_unlock(CSS_CTX H5_FAR *ctx);
 void css_reset(CSS_CTX H5_FAR *ctx);
+
+void css_set_img_cb(CSS_CTX H5_FAR *ctx, CSS_ADD_IMG_FN add_img_fn);
 
 int  css_parse_stylesheet(CSS_CTX H5_FAR *ctx, const char H5_FAR *css, unsigned int len);
 int  css_compute_styles(CSS_CTX H5_FAR *ctx, H5_DOC H5_FAR *doc);

@@ -87,6 +87,11 @@ static void css_gfree(HGLOBAL h)
 #define P_LIST_STYLE    39
 #define P_VISIBILITY    40
 #define P_CUSTOM_VAR    41
+#define P_WHITE_SPACE   42
+#define P_FLOAT         43
+#define P_POSITION      44
+#define P_RIGHT         45
+#define P_TOP           46
 
 /* ---------- Small string / parsing helpers ---------- */
 
@@ -503,6 +508,11 @@ static unsigned char css_lookup_prop(const char H5_FAR *name)
     if (c_ci_eq(name, "line-height")) return P_LINE_HEIGHT;
     if (c_ci_eq(name, "list-style") || c_ci_eq(name, "list-style-type")) return P_LIST_STYLE;
     if (c_ci_eq(name, "visibility")) return P_VISIBILITY;
+    if (c_ci_eq(name, "white-space")) return P_WHITE_SPACE;
+    if (c_ci_eq(name, "float")) return P_FLOAT;
+    if (c_ci_eq(name, "position")) return P_POSITION;
+    if (c_ci_eq(name, "right")) return P_RIGHT;
+    if (c_ci_eq(name, "top")) return P_TOP;
     return P_NONE;
 }
 
@@ -607,6 +617,11 @@ void css_reset(CSS_CTX H5_FAR *ctx)
     ctx->styled_boxes = 0;
     ctx->pal_col_count = 0U;
     ctx->body_bg = make_rgb(255, 255, 255);
+}
+
+void css_set_img_cb(CSS_CTX H5_FAR *ctx, CSS_ADD_IMG_FN add_img_fn)
+{
+    if (ctx) ctx->add_img_fn = add_img_fn;
 }
 
 /* ---------- Custom property (--var / var()) helpers ---------- */
@@ -799,6 +814,7 @@ static int css_parse_selector_item(CSS_CTX H5_FAR *ctx, const char H5_FAR *sel,
                     off = css_intern_str(ctx, tok, (unsigned int)tlen);
                     if (part.cls_off == 0xFFFFU) part.cls_off = off;
                     else if (part.cls2_off == 0xFFFFU) part.cls2_off = off;
+                    else return 0; /* Do not falsely match 3+ class selectors (e.g. dark-mode .gb_K) */
                     cls_cnt++;
                 }
             } else if (*p == ':') {
@@ -947,7 +963,9 @@ static unsigned int css_parse_decl_block(CSS_CTX H5_FAR *ctx,
         }
 
         if (prop == P_CUSTOM_VAR) {
-            if (is_root_only || ctx->var_count < CSS_MAX_VARS) {
+            /* Scope custom properties strictly to :root so unmatched dark-mode
+               class selectors cannot overwrite global light-mode variables. */
+            if (is_root_only && ctx->var_count < CSS_MAX_VARS) {
                 char resv[96];
                 css_resolve_vars(ctx, pval, resv, (int)sizeof(resv), 0);
                 css_set_var(ctx, pname, resv);
@@ -1488,6 +1506,39 @@ static void css_apply_decl(CSS_CTX H5_FAR *ctx, CSS_STYLE H5_FAR *st,
         if (c_ci_eq(val, "hidden")) st->flags |= CSS_SF_HIDDEN;
         else st->flags &= (unsigned char)(~CSS_SF_HIDDEN);
         break;
+    case P_WHITE_SPACE:
+        if (c_ci_eq(val, "nowrap") || c_ci_eq(val, "pre")) {
+            st->extra_flags |= CSS_EF_NOWRAP;
+        } else {
+            st->extra_flags &= (unsigned char)(~CSS_EF_NOWRAP);
+        }
+        break;
+    case P_FLOAT:
+        if (c_ci_eq(val, "right")) {
+            st->extra_flags |= CSS_EF_FLOAT_RIGHT;
+            st->extra_flags &= (unsigned char)(~CSS_EF_FLOAT_LEFT);
+        } else if (c_ci_eq(val, "left")) {
+            st->extra_flags |= CSS_EF_FLOAT_LEFT;
+            st->extra_flags &= (unsigned char)(~CSS_EF_FLOAT_RIGHT);
+        } else {
+            st->extra_flags &= (unsigned char)(~(CSS_EF_FLOAT_RIGHT | CSS_EF_FLOAT_LEFT));
+        }
+        break;
+    case P_POSITION:
+        if (c_ci_eq(val, "absolute") || c_ci_eq(val, "fixed")) {
+            st->extra_flags |= CSS_EF_POS_ABS;
+        } else {
+            st->extra_flags &= (unsigned char)(~CSS_EF_POS_ABS);
+        }
+        break;
+    case P_RIGHT:
+        if (css_parse_px(val, 14, &px, NULL, &adv) && px == 0) {
+            st->extra_flags |= CSS_EF_RIGHT_ZERO;
+        }
+        break;
+    case P_TOP:
+        /* Accepted cleanly; top-right bars flow at top of container */
+        break;
     }
 }
 
@@ -1513,14 +1564,16 @@ static void css_apply_ua_defaults(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
         st->text_align = parent->text_align;
         st->line_h_pct = parent->line_h_pct;
         st->flags = (unsigned char)(parent->flags &
-            (CSS_SF_BOLD | CSS_SF_ITALIC | CSS_SF_UNDERLINE | CSS_SF_MONO |
-             CSS_SF_LIST_NONE | CSS_SF_HIDDEN));
+            (CSS_SF_BOLD | CSS_SF_ITALIC | CSS_SF_UNDERLINE | CSS_SF_NO_UL |
+             CSS_SF_MONO | CSS_SF_LIST_NONE | CSS_SF_HIDDEN));
+        st->extra_flags = (unsigned char)(parent->extra_flags & CSS_EF_NOWRAP);
     } else {
         st->fg = make_rgb(17, 24, 39);
         st->font_px = 14;
         st->text_align = CSS_ALIGN_LEFT;
         st->line_h_pct = 132;
         st->flags = 0;
+        st->extra_flags = 0;
     }
     st->bg = no_rgb();
     st->bd_col = no_rgb();
@@ -1650,10 +1703,8 @@ static void css_apply_ua_defaults(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
         break;
     case H5_TAG_TABLE:
         st->display = CSS_DISP_TABLE;
-        st->m[0] = 6; st->m[2] = 6;
-        st->bd_w[0] = st->bd_w[1] = st->bd_w[2] = st->bd_w[3] = 1;
-        st->bd_col = make_rgb(148, 163, 184);
-        st->bd_left_col = st->bd_col;
+        st->m[0] = 4; st->m[2] = 4;
+        st->bd_w[0] = st->bd_w[1] = st->bd_w[2] = st->bd_w[3] = 0;
         break;
     case H5_TAG_TR:
         st->display = CSS_DISP_TABLE_ROW;
@@ -1661,19 +1712,13 @@ static void css_apply_ua_defaults(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
     case H5_TAG_TH:
         st->display = CSS_DISP_TABLE_CELL;
         st->flags |= CSS_SF_BOLD;
-        st->bg = make_rgb(226, 232, 240);
-        st->bd_w[0] = st->bd_w[1] = st->bd_w[2] = st->bd_w[3] = 1;
-        st->bd_col = make_rgb(148, 163, 184);
-        st->bd_left_col = st->bd_col;
-        st->p[0] = 5; st->p[1] = 8; st->p[2] = 5; st->p[3] = 8;
-        css_record_pal_col(ctx, st->bg);
+        st->bd_w[0] = st->bd_w[1] = st->bd_w[2] = st->bd_w[3] = 0;
+        st->p[0] = 4; st->p[1] = 6; st->p[2] = 4; st->p[3] = 6;
         break;
     case H5_TAG_TD:
         st->display = CSS_DISP_TABLE_CELL;
-        st->bd_w[0] = st->bd_w[1] = st->bd_w[2] = st->bd_w[3] = 1;
-        st->bd_col = make_rgb(203, 213, 225);
-        st->bd_left_col = st->bd_col;
-        st->p[0] = 4; st->p[1] = 8; st->p[2] = 4; st->p[3] = 8;
+        st->bd_w[0] = st->bd_w[1] = st->bd_w[2] = st->bd_w[3] = 0;
+        st->p[0] = 2; st->p[1] = 4; st->p[2] = 2; st->p[3] = 4;
         break;
     case H5_TAG_CENTER:
         st->text_align = CSS_ALIGN_CENTER;
@@ -1810,6 +1855,76 @@ static void css_compute_node(CSS_CTX H5_FAR *ctx, H5_DOC H5_FAR *doc,
 
     css_apply_ua_defaults(ctx, doc, node_idx, st, pst);
 
+    /* Apply HTML presentational attributes before author CSS cascade */
+    if (n->node_type == H5_NODE_ELEM) {
+        char abuf[48];
+        int av;
+        int is_pct;
+        CSS_RGB acol;
+
+        if (h5_get_attr(doc, node_idx, H5_ATTR_BGCOLOR, abuf, (int)sizeof(abuf))) {
+            c_trim(abuf);
+            if (css_parse_color_in_val(abuf, &acol) && acol.set) {
+                st->bg = acol;
+                css_record_pal_col(ctx, acol);
+            }
+        }
+        if (h5_get_attr(doc, node_idx, H5_ATTR_ALIGN, abuf, (int)sizeof(abuf))) {
+            c_trim(abuf);
+            if (c_ci_eq(abuf, "center")) {
+                st->text_align = CSS_ALIGN_CENTER;
+                if (n->tag == H5_TAG_TABLE) st->flags |= CSS_SF_M_AUTO_LR;
+            } else if (c_ci_eq(abuf, "right")) {
+                st->text_align = CSS_ALIGN_RIGHT;
+            } else if (c_ci_eq(abuf, "left")) {
+                st->text_align = CSS_ALIGN_LEFT;
+            }
+        }
+        if ((n->tag == H5_TAG_TABLE || n->tag == H5_TAG_TD || n->tag == H5_TAG_TH) &&
+            h5_get_attr(doc, node_idx, H5_ATTR_WIDTH, abuf, (int)sizeof(abuf))) {
+            c_trim(abuf);
+            if (css_parse_px(abuf, 100, &av, &is_pct, NULL) && av > 0) {
+                if (is_pct) st->width_pct = (av > 100) ? 100 : av;
+                else st->width_px = av;
+            }
+        }
+        if (n->tag == H5_TAG_TABLE &&
+            h5_get_attr(doc, node_idx, H5_ATTR_BORDER, abuf, (int)sizeof(abuf))) {
+            av = c_parse_int(abuf, NULL);
+            if (av > 0) {
+                if (av > 4) av = 4;
+                st->bd_w[0] = st->bd_w[1] = st->bd_w[2] = st->bd_w[3] = (unsigned char)av;
+                st->bd_col = make_rgb(148, 163, 184);
+                st->bd_left_col = st->bd_col;
+            }
+        }
+        if (n->tag == H5_TAG_TD || n->tag == H5_TAG_TH) {
+            unsigned int anc;
+            int depth_t;
+            anc = parent_idx;
+            for (depth_t = 0; depth_t < 3 && anc != H5_NONE; depth_t++) {
+                if (doc->nodes[anc].tag == H5_TAG_TABLE) {
+                    if (h5_get_attr(doc, anc, H5_ATTR_BORDER, abuf, (int)sizeof(abuf))) {
+                        av = c_parse_int(abuf, NULL);
+                        if (av > 0) {
+                            st->bd_w[0] = st->bd_w[1] = st->bd_w[2] = st->bd_w[3] = 1;
+                            st->bd_col = make_rgb(203, 213, 225);
+                            st->bd_left_col = st->bd_col;
+                        }
+                    }
+                    if (h5_get_attr(doc, anc, H5_ATTR_CELLPADDING, abuf, (int)sizeof(abuf))) {
+                        av = c_parse_int(abuf, NULL);
+                        if (av >= 0 && av <= 24) {
+                            st->p[0] = st->p[1] = st->p[2] = st->p[3] = av;
+                        }
+                    }
+                    break;
+                }
+                anc = doc->nodes[anc].parent;
+            }
+        }
+    }
+
     /* Gather matching rules */
     nhits = 0;
     if (n->node_type == H5_NODE_ELEM) {
@@ -1895,7 +2010,10 @@ static unsigned char css_font_for(const CSS_STYLE H5_FAR *st, int is_link)
     if (st->font_px <= 12) return CSS_FONT_SMALL;
     if (st->flags & CSS_SF_BOLD) return CSS_FONT_BOLD;
     if (st->flags & CSS_SF_ITALIC) return CSS_FONT_ITALIC;
-    if (is_link || (st->flags & CSS_SF_UNDERLINE)) return CSS_FONT_LINK;
+    if ((is_link && !(st->flags & CSS_SF_NO_UL)) ||
+        ((st->flags & CSS_SF_UNDERLINE) && !(st->flags & CSS_SF_NO_UL))) {
+        return CSS_FONT_LINK;
+    }
     return CSS_FONT_BODY;
 }
 
@@ -2003,6 +2121,7 @@ typedef struct {
     int line_has_content;
     int align;
     int last_space;
+    int nowrap;
 } FLOW_ST;
 
 static void flow_finish_line(CSS_CTX H5_FAR *ctx, FLOW_ST *fl)
@@ -2020,6 +2139,11 @@ static void flow_finish_line(CSS_CTX H5_FAR *ctx, FLOW_ST *fl)
             r = ctx->spans[i].x + ctx->spans[i].w;
             if (r > max_x) max_x = r;
         }
+        for (i = fl->line_first_box; i < ctx->box_count; i++) {
+            int r;
+            r = ctx->boxes[i].x + ctx->boxes[i].w;
+            if (r > max_x) max_x = r;
+        }
         used_w = max_x - fl->x0;
         dx = (fl->x1 - fl->x0) - used_w;
         if (dx > 0) {
@@ -2032,9 +2156,11 @@ static void flow_finish_line(CSS_CTX H5_FAR *ctx, FLOW_ST *fl)
             }
         }
     }
-    /* Vertically align shorter spans on same baseline */
+    /* Vertically align shorter plain text spans on same baseline */
     for (i = fl->line_first_span; i < ctx->span_count; i++) {
-        if (ctx->spans[i].h < fl->line_h) {
+        if (ctx->spans[i].kind == CSS_SP_TEXT &&
+            !(ctx->spans[i].flags & CSS_SPF_FIXED_Y) &&
+            ctx->spans[i].h < fl->line_h) {
             ctx->spans[i].y += (long)((fl->line_h - ctx->spans[i].h) / 2);
         }
     }
@@ -2075,7 +2201,7 @@ static void flow_emit_word(CSS_CTX H5_FAR *ctx, FLOW_ST *fl,
         }
     }
 
-    if (fl->line_has_content && (fl->cur_x + sp_w + w > fl->x1)) {
+    if (!fl->nowrap && fl->line_has_content && (fl->cur_x + sp_w + w > fl->x1)) {
         flow_finish_line(ctx, fl);
         sp_w = 0;
     }
@@ -2169,43 +2295,137 @@ static int node_is_ws_text(const H5_DOC H5_FAR *doc, unsigned int node_idx)
     return 1;
 }
 
+static int estimate_node_w_rec(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
+                               unsigned int node_idx, int depth)
+{
+    const H5_NODE H5_FAR *n;
+    const CSS_STYLE H5_FAR *st;
+    unsigned char fid;
+    unsigned int ch;
+    int own_oh;
+    int sum_w;
+    int max_w;
+    int cw;
+    int cnt;
+    int is_horiz;
+    char buf[96];
+    int len;
+
+    if (depth > 14 || node_idx == H5_NONE || node_idx >= doc->node_count) return 0;
+    n = &doc->nodes[node_idx];
+    st = &ctx->styles[node_idx];
+    if (st->display == CSS_DISP_NONE) return 0;
+    if (n->tag == H5_TAG_SVG) return 0;
+
+    if (n->node_type == H5_NODE_TEXT) {
+        if (n->text_len == 0U) return 0;
+        fid = css_font_for(st, 0);
+        len = (n->text_len < (unsigned int)sizeof(buf) - 1U) ? (int)n->text_len : ((int)sizeof(buf) - 1);
+        cw = css_measure(ctx, fid, doc->text + n->text_off, len);
+        return cw;
+    }
+
+    own_oh = st->p[1] + st->p[3] + st->m[1] + st->m[3] + (int)st->bd_w[1] + (int)st->bd_w[3];
+
+    if (n->tag == H5_TAG_BUTTON) {
+        len = 0; buf[0] = '\0';
+        collect_text_plain(doc, node_idx, buf, &len, (int)sizeof(buf));
+        c_trim(buf);
+        if (!buf[0]) h5_get_attr(doc, node_idx, H5_ATTR_ARIA_LABEL, buf, (int)sizeof(buf));
+        len = (int)strlen(buf);
+        return css_measure(ctx, CSS_FONT_UI, buf, len) + st->p[1] + st->p[3] + 10 + st->m[1] + st->m[3];
+    }
+
+    if (n->tag == H5_TAG_INPUT || n->tag == H5_TAG_TEXTAREA || n->tag == H5_TAG_SELECT) {
+        buf[0] = '\0';
+        h5_get_attr(doc, node_idx, H5_ATTR_TYPE, buf, (int)sizeof(buf));
+        if (c_ci_eq(buf, "submit") || c_ci_eq(buf, "button") || c_ci_eq(buf, "reset")) {
+            if (!h5_get_attr(doc, node_idx, H5_ATTR_VALUE, buf, (int)sizeof(buf)) || !buf[0]) {
+                c_copy(buf, (int)sizeof(buf), "Submit");
+            }
+            return css_measure(ctx, CSS_FONT_UI, buf, (int)strlen(buf)) + 26 + st->m[1] + st->m[3];
+        }
+        if (c_ci_eq(buf, "hidden")) return 0;
+        return ((st->width_px > 40) ? st->width_px : 170) + st->m[1] + st->m[3] + 6;
+    }
+
+    if (n->tag == H5_TAG_IMG) {
+        int iw;
+        iw = st->width_px;
+        if (iw <= 0 && h5_get_attr(doc, node_idx, H5_ATTR_WIDTH, buf, (int)sizeof(buf))) {
+            iw = c_parse_int(buf, NULL);
+        }
+        if (iw <= 0) iw = 48;
+        return iw + st->m[1] + st->m[3] + st->p[1] + st->p[3];
+    }
+
+    if (st->width_px > 0 && st->display != CSS_DISP_INLINE) {
+        return st->width_px + st->m[1] + st->m[3];
+    }
+
+    is_horiz = (st->display == CSS_DISP_INLINE ||
+                st->display == CSS_DISP_INLINE_BLOCK ||
+                (st->display == CSS_DISP_FLEX && st->flex_dir == 0) ||
+                (st->extra_flags & CSS_EF_NOWRAP));
+    sum_w = 0;
+    max_w = 0;
+    cnt = 0;
+    ch = n->first_child;
+    while (ch != H5_NONE) {
+        const H5_NODE H5_FAR *cn;
+        cn = &doc->nodes[ch];
+        if (cn->node_type == H5_NODE_ELEM && ctx->styles[ch].display == CSS_DISP_NONE) {
+            ch = cn->next_sib;
+            continue;
+        }
+        if (cn->node_type == H5_NODE_TEXT && node_is_ws_text(doc, ch)) {
+            ch = cn->next_sib;
+            continue;
+        }
+        cw = estimate_node_w_rec(ctx, doc, ch, depth + 1);
+        if (cw > 0) {
+            sum_w += cw;
+            if (cw > max_w) max_w = cw;
+            cnt++;
+            if (cn->node_type == H5_NODE_ELEM && cn->tag == H5_TAG_A &&
+                cn->next_sib != H5_NONE && doc->nodes[cn->next_sib].tag == H5_TAG_A) {
+                sum_w += 8;
+            }
+        }
+        ch = cn->next_sib;
+    }
+    if (is_horiz && st->display == CSS_DISP_FLEX && cnt > 1) {
+        sum_w += (cnt - 1) * ((int)st->gap + 4);
+    }
+    if (is_horiz) {
+        cw = sum_w + own_oh;
+    } else {
+        cw = ((sum_w > 0 && max_w > 0) ? max_w : 0) + own_oh;
+        /* If block only holds inline/inline-block children, treat horizontally */
+        if (cnt > 1) {
+            int all_inl;
+            all_inl = 1;
+            ch = n->first_child;
+            while (ch != H5_NONE) {
+                if (doc->nodes[ch].node_type == H5_NODE_ELEM &&
+                    ctx->styles[ch].display == CSS_DISP_BLOCK) {
+                    all_inl = 0;
+                    break;
+                }
+                ch = doc->nodes[ch].next_sib;
+            }
+            if (all_inl) cw = sum_w + own_oh;
+        }
+    }
+    if (cw == 0) return 0;
+    return cw;
+}
+
 static int estimate_inline_node_w(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
                                   unsigned int node_idx)
 {
-    char buf[128];
-    int len;
-    const CSS_STYLE H5_FAR *st;
-    unsigned char fid;
     int w;
-    unsigned int ch;
-
-    st = &ctx->styles[node_idx];
-    if (st->display == CSS_DISP_NONE) return 0;
-    len = 0;
-    buf[0] = '\0';
-    collect_text_plain(doc, node_idx, buf, &len, (int)sizeof(buf));
-    c_trim(buf);
-    len = (int)strlen(buf);
-    fid = css_font_for(st, doc->nodes[node_idx].tag == H5_TAG_A);
-    w = css_measure(ctx, fid, buf, len) + st->p[1] + st->p[3] + st->bd_w[1] + st->bd_w[3];
-    if (doc->nodes[node_idx].tag == H5_TAG_BUTTON) w += 10;
-    if (st->display == CSS_DISP_FLEX && st->flex_dir == 0) {
-        int cnt;
-        cnt = 0;
-        ch = doc->nodes[node_idx].first_child;
-        while (ch != H5_NONE) {
-            if (doc->nodes[ch].node_type == H5_NODE_ELEM &&
-                ctx->styles[ch].display != CSS_DISP_NONE) {
-                w += ctx->styles[ch].p[1] + ctx->styles[ch].p[3] +
-                     ctx->styles[ch].m[1] + ctx->styles[ch].m[3] +
-                     ctx->styles[ch].bd_w[1] + ctx->styles[ch].bd_w[3];
-                cnt++;
-            }
-            ch = doc->nodes[ch].next_sib;
-        }
-        if (cnt > 1) w += (cnt - 1) * ((int)st->gap + 4);
-    }
-    if (w < 24 && len > 0) w = 24;
+    w = estimate_node_w_rec(ctx, doc, node_idx, 0);
     return w;
 }
 
@@ -2310,19 +2530,22 @@ static void flow_emit_inline_node(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
         }
         if (!h5_get_attr(doc, node_idx, H5_ATTR_PLACEHOLDER, label, (int)sizeof(label)) || !label[0]) {
             if (!h5_get_attr(doc, node_idx, H5_ATTR_VALUE, label, (int)sizeof(label)) || !label[0]) {
-                c_copy(label, (int)sizeof(label), "Input...");
+                label[0] = '\0';
             }
         }
         llen = (int)strlen(label);
         w = (st->width_px > 40) ? st->width_px : 170;
         if (w > fl->x1 - fl->x0) w = fl->x1 - fl->x0;
-        h = (n->tag == H5_TAG_TEXTAREA) ? 42 : 24;
-        if (fl->line_has_content && fl->cur_x + w > fl->x1) flow_finish_line(ctx, fl);
+        if (n->tag == H5_TAG_TEXTAREA) h = 42;
+        else h = (st->height_px >= 20 && st->height_px <= 40) ? st->height_px : 26;
+        if (!fl->nowrap && fl->line_has_content && fl->cur_x + w > fl->x1) flow_finish_line(ctx, fl);
         css_add_box(ctx, fl->cur_x, fl->cur_y, w, h, st, CSS_BOX_INPUT);
-        css_add_span(ctx, label, llen, fl->cur_x + 6, fl->cur_y + 5, w - 12, 14,
-                     make_rgb(100, 116, 139), no_rgb(), CSS_FONT_UI, CSS_SP_INPUT, 0, 0U);
+        if (llen > 0) {
+            css_add_span(ctx, label, llen, fl->cur_x + 6, fl->cur_y + (h - 14) / 2, w - 12, 14,
+                         make_rgb(100, 116, 139), no_rgb(), CSS_FONT_UI, CSS_SP_INPUT, 0, 0U);
+        }
         fl->cur_x += w + 6;
-        if (h > fl->line_h) fl->line_h = h;
+        if (h + 6 > fl->line_h) fl->line_h = h + 6;
         fl->line_has_content = 1;
         fl->last_space = 1;
         return;
@@ -2330,9 +2553,19 @@ static void flow_emit_inline_node(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
 
     if (n->tag == H5_TAG_IMG) {
         int iw; int ih;
+        unsigned char img_slot;
+        unsigned int bidx;
+        unsigned int sidx;
+        char src_buf[256];
+        int pt_off;
+        int pb_off;
+
         abuf[0] = '\0';
         h5_get_attr(doc, node_idx, H5_ATTR_ALT, abuf, (int)sizeof(abuf));
         c_trim(abuf);
+        src_buf[0] = '\0';
+        h5_get_attr(doc, node_idx, H5_ATTR_SRC, src_buf, (int)sizeof(src_buf));
+        c_trim(src_buf);
         iw = st->width_px;
         ih = st->height_px;
         if (iw <= 0 && h5_get_attr(doc, node_idx, H5_ATTR_WIDTH, label, (int)sizeof(label))) {
@@ -2346,7 +2579,13 @@ static void flow_emit_inline_node(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
         if (ih <= 0) ih = 22;
         if (iw > fl->x1 - fl->x0) iw = fl->x1 - fl->x0;
         if (ih > 160) ih = 160;
-        if (fl->line_has_content && fl->cur_x + iw > fl->x1) flow_finish_line(ctx, fl);
+        if (!fl->nowrap && fl->line_has_content && fl->cur_x + iw > fl->x1) flow_finish_line(ctx, fl);
+        pt_off = (st->p[0] > 0 && st->p[0] <= 48) ? st->p[0] : 0;
+        pb_off = (st->p[2] > 0 && st->p[2] <= 32) ? st->p[2] : 0;
+        img_slot = 0;
+        if (src_buf[0] && ctx->add_img_fn) {
+            img_slot = ctx->add_img_fn(src_buf, iw, ih);
+        }
         b_st = *st;
         if (!b_st.bg.set) b_st.bg = make_rgb(226, 232, 240);
         if (!b_st.bd_w[0]) {
@@ -2354,49 +2593,81 @@ static void flow_emit_inline_node(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
             b_st.bd_col = make_rgb(148, 163, 184);
             b_st.bd_left_col = b_st.bd_col;
         }
-        css_add_box(ctx, fl->cur_x, fl->cur_y, iw, ih, &b_st, CSS_BOX_IMG);
+        bidx = css_add_box(ctx, fl->cur_x, fl->cur_y + (long)pt_off, iw, ih, &b_st, CSS_BOX_IMG);
+        if (bidx != H5_NONE) ctx->boxes[bidx].pad = img_slot;
         if (abuf[0]) {
             label[0] = '[';
             c_copy(label + 1, (int)sizeof(label) - 2, abuf);
             llen = (int)strlen(label);
             if (llen < (int)sizeof(label) - 1) { label[llen++] = ']'; label[llen] = '\0'; }
-            css_add_span(ctx, label, llen, fl->cur_x + 4, fl->cur_y + (ih - 14) / 2,
-                         iw - 8, 14, (href > 0U) ? make_rgb(0, 0, 238) : make_rgb(71, 85, 105),
-                         no_rgb(), CSS_FONT_SMALL, CSS_SP_IMG,
-                         (unsigned char)((href > 0U) ? CSS_SPF_LINK : 0), href);
+            sidx = css_add_span(ctx, label, llen, fl->cur_x + 4, fl->cur_y + (long)pt_off + (ih - 14) / 2,
+                                iw - 8, 14, (href > 0U) ? make_rgb(0, 0, 238) : make_rgb(71, 85, 105),
+                                no_rgb(), CSS_FONT_SMALL, CSS_SP_IMG,
+                                (unsigned char)((href > 0U) ? CSS_SPF_LINK : 0), href);
+            if (sidx != H5_NONE) ctx->spans[sidx].pad = img_slot;
         }
         fl->cur_x += iw + 4;
-        if (ih > fl->line_h) fl->line_h = ih;
+        if (pt_off + ih + pb_off > fl->line_h) fl->line_h = pt_off + ih + pb_off;
         fl->line_has_content = 1;
         fl->last_space = 1;
         return;
     }
 
-    if (st->display == CSS_DISP_INLINE_BLOCK && (st->bg.set || st->bd_w[0] || st->p[1] > 2)) {
+    if (st->display == CSS_DISP_INLINE_BLOCK &&
+        (st->bg.set || st->bd_w[0] || st->p[1] > 2 || st->p[3] > 2 || st->width_px > 0)) {
         long h_used;
-        unsigned int b0;
-        unsigned int s0;
         int est_w;
-        est_w = (st->width_px > 0) ? st->width_px : estimate_inline_node_w(ctx, doc, node_idx);
+        int saved_nw;
+        int saved_fs;
+        est_w = estimate_inline_node_w(ctx, doc, node_idx);
         if (est_w > fl->x1 - fl->x0) est_w = fl->x1 - fl->x0;
-        if (est_w < 20) est_w = 20;
-        if (fl->line_has_content && fl->cur_x + est_w > fl->x1) flow_finish_line(ctx, fl);
-        b0 = ctx->box_count;
-        s0 = ctx->span_count;
+        if (est_w < 16) est_w = 16;
+        if (!fl->nowrap && fl->line_has_content && fl->cur_x + est_w > fl->x1) flow_finish_line(ctx, fl);
+        saved_nw = fl->nowrap;
+        saved_fs = (int)ctx->span_count;
         h_used = layout_node_block(ctx, doc, node_idx, fl->cur_x, fl->cur_y, est_w, href, depth + 1, 0);
-        (void)b0; (void)s0;
-        fl->cur_x += est_w + st->m[1] + 4;
+        {
+            unsigned int si;
+            for (si = (unsigned int)saved_fs; si < ctx->span_count; si++) {
+                ctx->spans[si].flags |= CSS_SPF_FIXED_Y;
+            }
+        }
+        fl->nowrap = saved_nw;
+        fl->cur_x += est_w;
         if ((int)h_used > fl->line_h) fl->line_h = (int)h_used;
         fl->line_has_content = 1;
-        fl->last_space = 1;
+        fl->last_space = (n->tag == H5_TAG_A) ? 1 : 0;
         return;
+    }
+
+    /* Honor inline horizontal margin/padding on regular inline elements (e.g. footer links) */
+    if (fl->line_has_content && (st->m[3] > 0 || st->p[3] > 0)) {
+        fl->cur_x += st->m[3] + st->p[3];
+        fl->last_space = 0;
     }
 
     /* Regular inline element: recurse over children */
-    ch = n->first_child;
-    while (ch != H5_NONE) {
-        flow_emit_inline_node(ctx, doc, fl, ch, href, depth + 1);
-        ch = doc->nodes[ch].next_sib;
+    {
+        int saved_nw;
+        saved_nw = fl->nowrap;
+        if (st->extra_flags & CSS_EF_NOWRAP) fl->nowrap = 1;
+        ch = n->first_child;
+        while (ch != H5_NONE) {
+            flow_emit_inline_node(ctx, doc, fl, ch, href, depth + 1);
+            ch = doc->nodes[ch].next_sib;
+        }
+        fl->nowrap = saved_nw;
+    }
+
+    if (st->m[1] > 0 || st->p[1] > 0) {
+        fl->cur_x += st->m[1] + st->p[1];
+        fl->last_space = 0;
+    }
+    /* Ensure spacing between adjacent inline <a> elements (e.g. footer nav) */
+    if (n->tag == H5_TAG_A && n->next_sib != H5_NONE &&
+        doc->nodes[n->next_sib].node_type == H5_NODE_ELEM &&
+        doc->nodes[n->next_sib].tag == H5_TAG_A) {
+        fl->last_space = 1;
     }
 }
 
@@ -2419,7 +2690,12 @@ static long layout_table(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
     int ri;
     int ci;
     int cols_in_row;
-    int col_w;
+    int col_w[12];
+    int col_spec[12];
+    int fixed_sum;
+    int unspec_cnt;
+    int rem_w;
+    int def_col_w;
     long cur_y;
     long row_h;
     int cx;
@@ -2451,6 +2727,10 @@ static long layout_table(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
         ch = doc->nodes[ch].next_sib;
     }
 
+    for (ci = 0; ci < 12; ci++) {
+        col_w[ci] = -1;
+        col_spec[ci] = 0;
+    }
     for (ri = 0; ri < row_count; ri++) {
         cols_in_row = 0;
         cell = doc->nodes[row_list[ri]].first_child;
@@ -2462,6 +2742,17 @@ static long layout_table(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
                     if (span_n < 1) span_n = 1;
                     if (span_n > 8) span_n = 8;
                 }
+                if (span_n == 1 && cols_in_row < 10 && !col_spec[cols_in_row]) {
+                    const CSS_STYLE H5_FAR *cs;
+                    cs = &ctx->styles[cell];
+                    if (cs->width_pct > 0 && cs->width_pct <= 90) {
+                        col_w[cols_in_row] = (avail_w * cs->width_pct) / 100;
+                        col_spec[cols_in_row] = 1;
+                    } else if (cs->width_px > 20 && cs->width_px < avail_w) {
+                        col_w[cols_in_row] = cs->width_px;
+                        col_spec[cols_in_row] = 1;
+                    }
+                }
                 cols_in_row += span_n;
             }
             cell = doc->nodes[cell].next_sib;
@@ -2469,14 +2760,31 @@ static long layout_table(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
         if (cols_in_row > max_cols) max_cols = cols_in_row;
     }
     if (max_cols > 10) max_cols = 10;
-    col_w = avail_w / max_cols;
-    if (col_w < 32) col_w = 32;
+    fixed_sum = 0;
+    unspec_cnt = 0;
+    for (ci = 0; ci < max_cols; ci++) {
+        if (col_spec[ci]) fixed_sum += col_w[ci];
+        else unspec_cnt++;
+    }
+    rem_w = avail_w - fixed_sum;
+    if (unspec_cnt > 0 && rem_w >= unspec_cnt * 32) {
+        def_col_w = rem_w / unspec_cnt;
+        for (ci = 0; ci < max_cols; ci++) {
+            if (!col_spec[ci]) col_w[ci] = def_col_w;
+        }
+    } else {
+        def_col_w = avail_w / max_cols;
+        if (def_col_w < 32) def_col_w = 32;
+        for (ci = 0; ci < max_cols; ci++) col_w[ci] = def_col_w;
+    }
 
     cur_y = y;
     for (ri = 0; ri < row_count; ri++) {
         if (ctx->styles[row_list[ri]].display == CSS_DISP_NONE) continue;
         {
             unsigned int row_box_idx;
+            int col_i;
+            int k;
             row_box_idx = H5_NONE;
             if (ctx->styles[row_list[ri]].bg.set) {
                 row_box_idx = css_add_box(ctx, x, cur_y, avail_w, 0,
@@ -2485,6 +2793,7 @@ static long layout_table(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
             cx = x;
             row_h = 0L;
             ncells = 0;
+            col_i = 0;
             cell = doc->nodes[row_list[ri]].first_child;
             while (cell != H5_NONE && ncells < 12) {
                 if (doc->nodes[cell].tag == H5_TAG_TD || doc->nodes[cell].tag == H5_TAG_TH) {
@@ -2493,14 +2802,28 @@ static long layout_table(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
                         span_n = c_parse_int(cs_buf, NULL);
                         if (span_n < 1) span_n = 1;
                     }
-                    cw = col_w * span_n;
+                    cw = 0;
+                    for (k = 0; k < span_n && col_i + k < max_cols; k++) {
+                        cw += col_w[col_i + k];
+                    }
+                    if (cw < 32) cw = 32;
                     if (cx + cw > x + avail_w) cw = (x + avail_w) - cx;
                     cell_b0[ncells] = ctx->box_count;
                     cell_h[ncells] = layout_node_block(ctx, doc, cell, cx, cur_y, cw,
                                                        active_href, depth + 1, 0);
-                    cell_bidx[ncells] = (ctx->box_count > cell_b0[ncells]) ? cell_b0[ncells] : H5_NONE;
+                    {
+                        const CSS_STYLE H5_FAR *cs;
+                        cs = &ctx->styles[cell];
+                        if ((cs->bg.set || cs->bd_w[0] || cs->bd_w[1] || cs->bd_w[2] || cs->bd_w[3]) &&
+                            ctx->box_count > cell_b0[ncells]) {
+                            cell_bidx[ncells] = cell_b0[ncells];
+                        } else {
+                            cell_bidx[ncells] = H5_NONE;
+                        }
+                    }
                     if (cell_h[ncells] > row_h) row_h = cell_h[ncells];
                     cx += cw;
+                    col_i += span_n;
                     ncells++;
                 }
                 cell = doc->nodes[cell].next_sib;
@@ -2574,6 +2897,7 @@ static long layout_flex_row(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
             if (ks->width_px > 0) kid_w[i] = ks->width_px;
             else if (ks->width_pct > 0) kid_w[i] = (avail_w * ks->width_pct) / 100;
             else kid_w[i] = estimate_inline_node_w(ctx, doc, kids[i]);
+            if (kid_w[i] < 0) kid_w[i] = 0;
             total_w += kid_w[i];
         }
         if (any_grow || total_w > avail_w) {
@@ -2683,13 +3007,22 @@ static long layout_flex_row(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
         } else {
             kid_h[i] = layout_node_block(ctx, doc, kids[i], cx, cur_y, kid_w[i],
                                          active_href, depth + 1, 0);
-            kid_bidx[i] = (ctx->box_count > kid_b0[i]) ? kid_b0[i] : H5_NONE;
+            {
+                const CSS_STYLE H5_FAR *ks;
+                ks = &ctx->styles[kids[i]];
+                if ((ks->bg.set || ks->bd_w[0] || ks->bd_w[1] || ks->bd_w[2] || ks->bd_w[3]) &&
+                    ctx->box_count > kid_b0[i]) {
+                    kid_bidx[i] = kid_b0[i];
+                } else {
+                    kid_bidx[i] = H5_NONE;
+                }
+            }
         }
         if (kid_h[i] > max_h) max_h = kid_h[i];
         cx += kid_w[i] + gap;
     }
 
-    /* Stretch equal-height flex cards when not wrapped */
+    /* Stretch equal-height flex cards; or vertically center short nav items */
     if (!wrap_mode && nkids > 1) {
         for (i = 0; i < nkids; i++) {
             if (kid_bidx[i] != H5_NONE) {
@@ -2700,8 +3033,14 @@ static long layout_flex_row(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
                 if ((bx->bg.set || bx->bd_w[0] || bx->bd_w[2]) && bx->h < target_h) {
                     bx->h = target_h;
                 }
+            } else if (pst->justify == CSS_JUST_END && kid_h[i] > 0L && kid_h[i] < max_h) {
+                long dy;
+                unsigned int si;
+                dy = (max_h - kid_h[i]) / 2L;
+                for (si = kid_s0[i]; si < ((i + 1 < nkids) ? kid_s0[i + 1] : ctx->span_count); si++) {
+                    ctx->spans[si].y += dy;
+                }
             }
-            (void)kid_s0[i];
         }
     }
     return (cur_y - y) + max_h;
@@ -2763,6 +3102,16 @@ static long layout_node_block(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
 
     if ((st->flags & CSS_SF_M_AUTO_LR) && box_w < avail_w) {
         box_x = x + (avail_w - box_w) / 2;
+    } else if (((st->extra_flags & CSS_EF_FLOAT_RIGHT) ||
+                ((st->extra_flags & CSS_EF_POS_ABS) && (st->extra_flags & CSS_EF_RIGHT_ZERO))) &&
+               st->display != CSS_DISP_FLEX && st->display != CSS_DISP_TABLE &&
+               box_w >= avail_w - 4) {
+        int fw;
+        fw = estimate_node_w_rec(ctx, doc, node_idx, depth);
+        if (fw > 24 && fw < avail_w) {
+            box_w = fw;
+            box_x = x + avail_w - box_w - st->m[1];
+        }
     }
 
     box_y = y + (long)st->m[0];
@@ -2844,6 +3193,7 @@ static long layout_node_block(CSS_CTX H5_FAR *ctx, const H5_DOC H5_FAR *doc,
                     fl.line_first_span = ctx->span_count;
                     fl.line_first_box = ctx->box_count;
                     fl.align = st->text_align;
+                    fl.nowrap = (st->extra_flags & CSS_EF_NOWRAP) ? 1 : 0;
                     in_flow = 1;
                 }
                 flow_emit_inline_node(ctx, doc, &fl, ch, href, depth + 1);

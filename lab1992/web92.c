@@ -15,6 +15,7 @@
 #include "tls92.h"
 #include "html5_92.h"
 #include "css92.h"
+#include "png92.h"
 #include "js92.h"
 #include "js92dom.h"
 
@@ -138,6 +139,28 @@ static HGLOBAL g_hCssCtx = NULL;
 static H5_DOC far *g_h5 = NULL;
 static CSS_CTX far *g_css = NULL;
 static HDC g_lay_hdc = NULL;
+
+/* Remote / local inline PNG images (far memory, zero DGROUP arrays) */
+#define WEB_MAX_IMGS     2
+#define WEB_MAX_IMG_PAGE 120000UL
+
+typedef struct {
+    char url[256];
+    int  req_w;
+    int  req_h;
+    int  loaded;
+    int  cert_ok;
+    unsigned long raw_bytes;
+    PNG92_IMG img;
+} WEB_IMG_SLOT;
+
+static HGLOBAL g_hImgs = NULL;
+static int g_img_count = 0;
+static int g_img_ok_count = 0;
+static unsigned long g_img_bytes_total = 0UL;
+static char g_form_action[128];
+static char g_form_qname[24];
+static char g_form_qval[96];
 
 /* Far link & history pools */
 static HGLOBAL g_hHrefs = NULL;
@@ -640,6 +663,18 @@ static void write_diag_log(const char *req_url)
     fprintf(fp, "CSS_PAL_COLS=%u\n", g_css ? g_css->pal_col_count : 0U);
     fprintf(fp, "SPANS=%u\n", g_css ? g_css->span_count : 0U);
     fprintf(fp, "LINKS=%u\n", g_link_count);
+    fprintf(fp, "IMG_TOTAL=%d\n", g_img_count);
+    fprintf(fp, "IMG_OK=%d\n", g_img_ok_count);
+    fprintf(fp, "IMG_BYTES=%lu\n", g_img_bytes_total);
+    if (g_hImgs && g_img_count > 0) {
+        WEB_IMG_SLOT far *isl;
+        isl = (WEB_IMG_SLOT far *)GlobalLock(g_hImgs);
+        if (isl) {
+            fprintf(fp, "IMG0_SIZE=%ux%u\n", isl[0].img.width, isl[0].img.height);
+            fprintf(fp, "IMG0_X509=%d\n", isl[0].cert_ok);
+            GlobalUnlock(g_hImgs);
+        }
+    }
     fprintf(fp, "RENDER_OK=%d\n", g_render_ok);
     fprintf(fp, "JS_ACTIVE=%d\n", g_js_active);
     fprintf(fp, "JS_SCRIPTS=%d\n", g_js_scripts);
@@ -1355,8 +1390,8 @@ static void rebuild_css_palette(void)
         g_hPal = NULL;
     }
 
-    /* Up to 40 exact page CSS colors + 5x6x5 (150) web cube + 16 grays = 206 (< 236) */
-    total = g_css->pal_col_count + 150U + 16U;
+    /* Up to 40 exact page CSS colors + 24 PNG accents + 5x6x5 (150) web cube + 16 grays <= 230 */
+    total = g_css->pal_col_count + 24U + 150U + 16U;
     if (total > 236U) total = 236U;
 
     hLp = GlobalAlloc(GMEM_MOVEABLE,
@@ -1373,6 +1408,25 @@ static void rebuild_css_palette(void)
         lp->palPalEntry[idx].peBlue  = g_css->pal_cols[i].b;
         lp->palPalEntry[idx].peFlags = 0;
         idx++;
+    }
+    if (g_hImgs && g_img_ok_count > 0) {
+        WEB_IMG_SLOT far *isl;
+        int si;
+        unsigned int ai;
+        isl = (WEB_IMG_SLOT far *)GlobalLock(g_hImgs);
+        if (isl) {
+            for (si = 0; si < g_img_count; si++) {
+                if (!isl[si].loaded) continue;
+                for (ai = 0U; ai < isl[si].img.accent_count && idx < 70U && idx < total; ai++) {
+                    lp->palPalEntry[idx].peRed   = isl[si].img.accent_rgb[ai][0];
+                    lp->palPalEntry[idx].peGreen = isl[si].img.accent_rgb[ai][1];
+                    lp->palPalEntry[idx].peBlue  = isl[si].img.accent_rgb[ai][2];
+                    lp->palPalEntry[idx].peFlags = 0;
+                    idx++;
+                }
+            }
+            GlobalUnlock(g_hImgs);
+        }
     }
     for (r = 0; r < 5 && idx < total; r++) {
         for (g = 0; g < 6 && idx < total; g++) {
@@ -1452,6 +1506,341 @@ static unsigned int FAR web_add_link_cb(const char H5_FAR *raw_href)
     rel[i] = '\0';
     if (!resolve_url(rel, resolved, (int)sizeof(resolved))) return 0U;
     return doc_add_link(resolved);
+}
+
+static void free_page_imgs(void)
+{
+    WEB_IMG_SLOT far *isl;
+    int i;
+    if (g_hImgs) {
+        isl = (WEB_IMG_SLOT far *)GlobalLock(g_hImgs);
+        if (isl) {
+            for (i = 0; i < WEB_MAX_IMGS; i++) {
+                png92_free(&isl[i].img);
+                isl[i].loaded = 0;
+                isl[i].url[0] = '\0';
+            }
+            GlobalUnlock(g_hImgs);
+        }
+    }
+    g_img_count = 0;
+    g_img_ok_count = 0;
+    g_img_bytes_total = 0UL;
+}
+
+static int url_might_be_png(const char *url)
+{
+    if (!url || !url[0]) return 0;
+    if (ci_starts_with(url, "data:")) return 0;
+    if (ci_contains(url, ".gif") || ci_contains(url, ".jpg") ||
+        ci_contains(url, ".jpeg") || ci_contains(url, ".webp") ||
+        ci_contains(url, ".svg") || ci_contains(url, ".ico")) {
+        return 0;
+    }
+    return 1;
+}
+
+static unsigned char FAR web_add_img_cb(const char H5_FAR *raw_src, int w, int h)
+{
+    char rel[256];
+    char resolved[256];
+    char existing[256];
+    WEB_IMG_SLOT far *isl;
+    int i;
+
+    if (!g_hImgs || g_is_welcome || g_is_error_page) return 0;
+    if (g_raw_len > WEB_MAX_IMG_PAGE) return 0;
+    if (w < 24 && h < 24) return 0;
+
+    i = 0;
+    while (raw_src[i] && i < (int)sizeof(rel) - 1) {
+        rel[i] = raw_src[i];
+        i++;
+    }
+    rel[i] = '\0';
+    if (!resolve_url(rel, resolved, (int)sizeof(resolved))) return 0;
+    if (!url_might_be_png(resolved)) return 0;
+
+    isl = (WEB_IMG_SLOT far *)GlobalLock(g_hImgs);
+    if (!isl) return 0;
+    for (i = 0; i < g_img_count; i++) {
+        fcopy_str_to_near(existing, (int)sizeof(existing), isl[i].url);
+        if (strcmp(existing, resolved) == 0) {
+            GlobalUnlock(g_hImgs);
+            return (unsigned char)(i + 1);
+        }
+    }
+    if (g_img_count >= WEB_MAX_IMGS) {
+        GlobalUnlock(g_hImgs);
+        return 0;
+    }
+    i = g_img_count++;
+    fzero(&isl[i], (unsigned int)sizeof(WEB_IMG_SLOT));
+    ncopy_to_far(isl[i].url, resolved, (unsigned int)strlen(resolved));
+    isl[i].req_w = w;
+    isl[i].req_h = h;
+    GlobalUnlock(g_hImgs);
+    return (unsigned char)(i + 1);
+}
+
+static int fetch_png_to_far(const char *url, unsigned char far *dst,
+                            unsigned long cap, unsigned long *out_len,
+                            int *out_cert_ok)
+{
+    char local_path[192];
+    char scheme[8];
+    char host[96];
+    char path[192];
+    char host_hdr[112];
+    unsigned int port;
+    unsigned char ip[4];
+    WEB_STREAM ws;
+    HTTP_RESP resp;
+    unsigned long total;
+    unsigned long chunk_size;
+    unsigned long i;
+    int pr, rc, is_tls, req_len, c, n;
+    FILE *fp;
+
+    *out_len = 0UL;
+    *out_cert_ok = 0;
+
+    if (is_local_file_url(url, local_path, (int)sizeof(local_path))) {
+        fp = fopen(local_path, "rb");
+        if (!fp) return -1;
+        total = 0UL;
+        while ((n = (int)fread(g_io, 1U, IO_BUF_CAP, fp)) > 0) {
+            if (total + (unsigned long)n > cap) { fclose(fp); return -2; }
+            for (i = 0UL; i < (unsigned long)n; i++) dst[total + i] = g_io[i];
+            total += (unsigned long)n;
+        }
+        fclose(fp);
+        *out_len = total;
+        return (total >= 33UL && dst[0] == 137 && dst[1] == 'P') ? 0 : -3;
+    }
+
+    pr = parse_url(url, scheme, (int)sizeof(scheme),
+                   host, (int)sizeof(host), &port,
+                   path, (int)sizeof(path));
+    if (pr <= 0) return -1;
+    is_tls = ci_equals(scheme, "https");
+
+    rc = net92_dns(host, ip);
+    if (rc != NET92_OK) return -2;
+
+    memset(&ws, 0, sizeof(ws));
+    ws.is_tls = is_tls;
+    rc = net92_tcp_connect(&ws.tcp, ip, port, TCP_TIMEOUT_MS);
+    if (rc != NET92_OK) return -3;
+
+    if (is_tls) {
+        rc = tls92_connect(&ws.tls, tls_send_cb, tls_recv_cb, &ws.tcp, host);
+        if (rc != TLS92_OK) { stream_close(&ws); return -4; }
+        *out_cert_ok = tls92_cert_verified(ws.tls);
+    }
+
+    if ((is_tls && port == 443U) || (!is_tls && port == 80U)) {
+        copy_str(host_hdr, (int)sizeof(host_hdr), host);
+    } else {
+        sprintf(host_hdr, "%.90s:%u", host, port);
+    }
+
+    sprintf(g_hline,
+            "GET %.188s HTTP/1.1\r\n"
+            "Host: %.104s\r\n"
+            "User-Agent: Web92/2.0 (Windows 3.1 HTML5+CSS3)\r\n"
+            "Accept: image/png,*/*;q=0.5\r\n"
+            "Accept-Encoding: identity\r\n"
+            "Connection: close\r\n\r\n",
+            path, host_hdr);
+    req_len = (int)strlen(g_hline);
+    if (stream_send_all(&ws, g_hline, (unsigned int)req_len) != 0) {
+        stream_close(&ws);
+        return -5;
+    }
+
+    rc = read_http_headers(&ws, &resp);
+    if (rc != 0 || resp.status != 200) {
+        stream_close(&ws);
+        return -6;
+    }
+    if (resp.has_content_len && resp.content_len > cap) {
+        stream_close(&ws);
+        return -7;
+    }
+
+    total = 0UL;
+    if (resp.is_chunked) {
+        for (;;) {
+            n = stream_readline(&ws, g_hline, (int)HLINE_CAP, BODY_TIMEOUT_MS);
+            if (n < 0) break;
+            if (n == 0) continue;
+            if (!parse_hex_ulong(g_hline, &chunk_size)) break;
+            if (chunk_size == 0UL) break;
+            if (total + chunk_size > cap) { stream_close(&ws); return -8; }
+            for (i = 0UL; i < chunk_size; i++) {
+                c = stream_getc(&ws, BODY_TIMEOUT_MS);
+                if (c < 0) break;
+                dst[total++] = (unsigned char)c;
+            }
+            if (c < 0) break;
+            c = stream_getc(&ws, BODY_TIMEOUT_MS);
+            if (c == '\r') (void)stream_getc(&ws, BODY_TIMEOUT_MS);
+        }
+    } else if (resp.has_content_len) {
+        while (total < resp.content_len) {
+            c = stream_getc(&ws, BODY_TIMEOUT_MS);
+            if (c < 0) break;
+            if (total >= cap) { stream_close(&ws); return -8; }
+            dst[total++] = (unsigned char)c;
+        }
+    } else {
+        for (;;) {
+            c = stream_getc(&ws, BODY_TIMEOUT_MS);
+            if (c < 0) break;
+            if (total >= cap) { stream_close(&ws); return -8; }
+            dst[total++] = (unsigned char)c;
+        }
+    }
+    stream_close(&ws);
+    *out_len = total;
+    if (total < 33UL || dst[0] != 137 || dst[1] != 'P' || dst[2] != 'N' || dst[3] != 'G') {
+        return -9;
+    }
+    return 0;
+}
+
+static void fetch_page_imgs(void)
+{
+    HGLOBAL hBuf;
+    unsigned char far *buf;
+    WEB_IMG_SLOT far *isl;
+    char iurl[256];
+    char msg[128];
+    unsigned long ilen;
+    int cert_ok;
+    int i;
+    int rc;
+
+    if (!g_hImgs || g_img_count <= 0 || g_is_welcome || g_is_error_page) return;
+    hBuf = GlobalAlloc(GMEM_MOVEABLE, (DWORD)PNG92_MAX_FILE);
+    if (!hBuf) return;
+    buf = (unsigned char far *)GlobalLock(hBuf);
+    isl = (WEB_IMG_SLOT far *)GlobalLock(g_hImgs);
+    if (!buf || !isl) {
+        if (buf) GlobalUnlock(hBuf);
+        if (isl) GlobalUnlock(g_hImgs);
+        GlobalFree(hBuf);
+        return;
+    }
+
+    for (i = 0; i < g_img_count; i++) {
+        fcopy_str_to_near(iurl, (int)sizeof(iurl), isl[i].url);
+        sprintf(msg, "Loading image %d/%d ...", i + 1, g_img_count);
+        set_status(msg);
+        ilen = 0UL;
+        cert_ok = 0;
+        rc = fetch_png_to_far(iurl, buf, PNG92_MAX_FILE, &ilen, &cert_ok);
+        if (rc == 0) {
+            rc = png92_decode(buf, ilen, &isl[i].img);
+            if (rc == 0) {
+                isl[i].loaded = 1;
+                isl[i].cert_ok = cert_ok;
+                isl[i].raw_bytes = ilen;
+                g_img_ok_count++;
+                g_img_bytes_total += ilen;
+            }
+        }
+    }
+
+    GlobalUnlock(g_hImgs);
+    GlobalUnlock(hBuf);
+    GlobalFree(hBuf);
+
+    if (g_img_ok_count > 0) {
+        rebuild_css_palette();
+        if (g_hDoc) {
+            InvalidateRect(g_hDoc, NULL, FALSE);
+            UpdateWindow(g_hDoc);
+        }
+    }
+}
+
+static void scan_first_form(void)
+{
+    unsigned int i;
+    unsigned int j;
+    char act[128];
+    char ty[24];
+    char nm[24];
+
+    g_form_action[0] = '\0';
+    g_form_qname[0] = '\0';
+    g_form_qval[0] = '\0';
+    if (!g_h5 || h5_lock(g_h5) != 0) return;
+
+    for (i = 0U; i < g_h5->node_count; i++) {
+        if (g_h5->nodes[i].node_type == H5_NODE_ELEM && g_h5->nodes[i].tag == H5_TAG_FORM) {
+            act[0] = '\0';
+            if (h5_get_attr(g_h5, i, H5_ATTR_ACTION, act, (int)sizeof(act)) && act[0]) {
+                resolve_url(act, g_form_action, (int)sizeof(g_form_action));
+                copy_str(g_form_qname, (int)sizeof(g_form_qname), "q");
+                for (j = i + 1U; j < g_h5->node_count; j++) {
+                    if (g_h5->nodes[j].node_type == H5_NODE_ELEM &&
+                        g_h5->nodes[j].tag == H5_TAG_INPUT) {
+                        ty[0] = '\0';
+                        h5_get_attr(g_h5, j, H5_ATTR_TYPE, ty, (int)sizeof(ty));
+                        if (!ci_equals(ty, "hidden") && !ci_equals(ty, "submit") &&
+                            !ci_equals(ty, "button")) {
+                            nm[0] = '\0';
+                            if (h5_get_attr(g_h5, j, H5_ATTR_NAME, nm, (int)sizeof(nm)) && nm[0]) {
+                                copy_str(g_form_qname, (int)sizeof(g_form_qname), nm);
+                            }
+                            break;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+    h5_unlock(g_h5);
+}
+
+static void navigate_url(const char *url, int push_hist);
+
+static void submit_active_form(void)
+{
+    char target[256];
+    char enc[128];
+    int i;
+    int wi;
+    unsigned char ch;
+
+    if (!g_form_action[0]) return;
+    wi = 0;
+    for (i = 0; g_form_qval[i] && wi < (int)sizeof(enc) - 4; i++) {
+        ch = (unsigned char)g_form_qval[i];
+        if (ch == ' ') enc[wi++] = '+';
+        else if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                 (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.') {
+            enc[wi++] = (char)ch;
+        } else {
+            sprintf(enc + wi, "%%%02X", (unsigned int)ch);
+            wi += 3;
+        }
+    }
+    enc[wi] = '\0';
+    if (enc[0]) {
+        sprintf(target, "%.120s%s%.20s=%.96s",
+                g_form_action,
+                strchr(g_form_action, '?') ? "&" : "?",
+                g_form_qname[0] ? g_form_qname : "q",
+                enc);
+    } else {
+        copy_str(target, (int)sizeof(target), g_form_action);
+    }
+    navigate_url(target, 1);
 }
 
 static void build_fallback_html(const char *heading, const char *line1, const char *line2)
@@ -1697,6 +2086,7 @@ static void css_layout_current(int view_w)
         hdc = GetDC(g_hDoc);
         if (hdc) {
             g_lay_hdc = hdc;
+            css_set_img_cb(g_css, web_add_img_cb);
             css_layout(g_css, g_h5, view_w, web_measure_cb, web_line_h_cb, web_add_link_cb);
             g_lay_hdc = NULL;
             ReleaseDC(g_hDoc, hdc);
@@ -2031,6 +2421,7 @@ static void relayout_doc(int reset_scroll)
 
     js_teardown_page();
     links_reset();
+    if (reset_scroll) free_page_imgs();
     css_reset(g_css);
 
     if (g_is_error_page) {
@@ -2068,6 +2459,7 @@ static void relayout_doc(int reset_scroll)
         hdc = GetDC(g_hDoc);
         if (hdc) {
             g_lay_hdc = hdc;
+            css_set_img_cb(g_css, web_add_img_cb);
             css_layout(g_css, g_h5, doc_w, web_measure_cb, web_line_h_cb, web_add_link_cb);
             g_lay_hdc = NULL;
             ReleaseDC(g_hDoc, hdc);
@@ -2115,6 +2507,8 @@ static void relayout_doc(int reset_scroll)
     g_render_ok = 1;
 
     if (reset_scroll && !is_plain && !g_is_error_page && !g_is_welcome) {
+        scan_first_form();
+        fetch_page_imgs();
         js_run_page_scripts();
     } else {
         update_js_btn_label();
@@ -2827,17 +3221,57 @@ static void paint_document(HWND hWnd)
             continue;
         }
         if (bx->kind == CSS_BOX_INPUT) {
+            HPEN ipen;
+            HBRUSH ibr;
             brc.left = bx->x; brc.top = sy; brc.right = bx->x + bx->w; brc.bottom = sy + sh;
-            hFace = CreateSolidBrush(bx->bg.set ? map_col(bx->bg) : COL_WHITE);
-            FillRect(hdc, &brc, hFace);
-            DeleteObject(hFace);
-            draw_bevel_rect(hdc, brc.left, brc.top, brc.right, brc.bottom, 1);
+            ibr = CreateSolidBrush(bx->bg.set ? map_col(bx->bg) : COL_WHITE);
+            ipen = CreatePen(PS_SOLID, 1, RGB(192, 192, 192));
+            old_b = (HBRUSH)SelectObject(hdc, ibr);
+            old_p = (HPEN)SelectObject(hdc, ipen);
+            Rectangle(hdc, brc.left, brc.top, brc.right, brc.bottom);
+            SelectObject(hdc, old_p);
+            SelectObject(hdc, old_b);
+            DeleteObject(ipen);
+            DeleteObject(ibr);
             continue;
         }
+        if (bx->kind == CSS_BOX_IMG && bx->pad > 0 && bx->pad <= g_img_count && g_hImgs) {
+            WEB_IMG_SLOT far *isl;
+            isl = (WEB_IMG_SLOT far *)GlobalLock(g_hImgs);
+            if (isl) {
+                WEB_IMG_SLOT far *sl;
+                sl = &isl[bx->pad - 1];
+                if (sl->loaded && sl->img.h_dib) {
+                    unsigned char far *dib;
+                    dib = (unsigned char far *)GlobalLock(sl->img.h_dib);
+                    if (dib) {
+                        StretchDIBits(hdc, bx->x, sy, bx->w, sh,
+                                      0, 0, (int)sl->img.width, (int)sl->img.height,
+                                      (LPSTR)(dib + PNG92_HDR_BYTES),
+                                      (LPBITMAPINFO)dib,
+                                      DIB_RGB_COLORS, SRCCOPY);
+                        GlobalUnlock(sl->img.h_dib);
+                        GlobalUnlock(g_hImgs);
+                        continue;
+                    }
+                }
+                GlobalUnlock(g_hImgs);
+            }
+        }
 
-        /* Normal / IMG box: rounded if bd_radius >= 3 and uniform borders */
+        /* Normal / IMG fallback box: rounded if bd_radius >= 3 */
         brc.left = bx->x; brc.top = sy; brc.right = bx->x + bx->w; brc.bottom = sy + sh;
-        if (bx->bd_radius >= 3 && bx->bg.set && bx->bd_w[0] == bx->bd_w[3] &&
+        if (bx->bd_radius >= 3 && bx->bg.set && bx->bd_w[0] == 0) {
+            HBRUSH bb;
+            bb = CreateSolidBrush(map_col(bx->bg));
+            old_p = (HPEN)SelectObject(hdc, GetStockObject(NULL_PEN));
+            old_b = (HBRUSH)SelectObject(hdc, bb);
+            RoundRect(hdc, brc.left, brc.top, brc.right, brc.bottom,
+                      (int)bx->bd_radius * 2, (int)bx->bd_radius * 2);
+            SelectObject(hdc, old_b);
+            SelectObject(hdc, old_p);
+            DeleteObject(bb);
+        } else if (bx->bd_radius >= 3 && bx->bg.set && bx->bd_w[0] == bx->bd_w[3] &&
             bx->bd_w[0] == bx->bd_w[1] && bx->bd_w[0] == bx->bd_w[2] && bx->bd_w[0] > 0 &&
             bx->bd_col.set) {
             HPEN bp;
@@ -2887,6 +3321,17 @@ static void paint_document(HWND hWnd)
         COLORREF fg_col;
 
         sp = &g_css->spans[i];
+        if (sp->kind == CSS_SP_IMG && sp->pad > 0 && sp->pad <= g_img_count && g_hImgs) {
+            WEB_IMG_SLOT far *isl;
+            int skip_alt;
+            skip_alt = 0;
+            isl = (WEB_IMG_SLOT far *)GlobalLock(g_hImgs);
+            if (isl) {
+                skip_alt = isl[sp->pad - 1].loaded;
+                GlobalUnlock(g_hImgs);
+            }
+            if (skip_alt) continue;
+        }
         sy = (int)(sp->y - g_scroll_y);
         sh = sp->h;
         if (sy + sh < -4 || sy > view_h + 4) continue;
@@ -3041,6 +3486,31 @@ long FAR PASCAL _export DocProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         href = hit_test_link((int)LOWORD(lParam), (int)HIWORD(lParam));
         if (href > 0U && doc_get_link(href, target, (int)sizeof(target))) {
             navigate_url(target, 1);
+            return 0;
+        }
+        if (g_form_action[0] && g_css && css_lock(g_css) == 0) {
+            int mx, my;
+            long doc_y;
+            unsigned int si;
+            int hit_submit;
+            mx = (int)LOWORD(lParam);
+            my = (int)HIWORD(lParam);
+            doc_y = (long)my + g_scroll_y;
+            hit_submit = 0;
+            for (si = 0U; si < g_css->span_count; si++) {
+                CSS_SPAN far *sp;
+                sp = &g_css->spans[si];
+                if (sp->kind == CSS_SP_BTN &&
+                    mx >= sp->x - 6 && mx <= sp->x + sp->w + 10 &&
+                    doc_y >= sp->y - 6 && doc_y <= sp->y + (long)sp->h + 6) {
+                    hit_submit = 1;
+                    break;
+                }
+            }
+            css_unlock(g_css);
+            if (hit_submit) {
+                submit_active_form();
+            }
         }
         return 0;
     }
@@ -3189,6 +3659,7 @@ static void init_doc_pools(void)
     g_hLinkOffs = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)MAX_LINKS * (DWORD)sizeof(unsigned int));
     g_hHist     = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)MAX_HISTORY * (DWORD)HIST_URL_CAP);
     g_hConBuf   = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)WEB_CON_CAP);
+    g_hImgs     = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)WEB_MAX_IMGS * (DWORD)sizeof(WEB_IMG_SLOT));
     g_hH5Doc    = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)sizeof(H5_DOC));
     g_hCssCtx   = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)sizeof(CSS_CTX));
     if (g_hH5Doc) {
@@ -3204,6 +3675,8 @@ static void init_doc_pools(void)
 static void free_doc_pools(void)
 {
     js_free_all();
+    free_page_imgs();
+    if (g_hImgs)     { GlobalFree(g_hImgs);     g_hImgs = NULL; }
     if (g_h5) { h5_free(g_h5); g_h5 = NULL; }
     if (g_hH5Doc) { GlobalUnlock(g_hH5Doc); GlobalFree(g_hH5Doc); g_hH5Doc = NULL; }
     if (g_css) { css_free(g_css); g_css = NULL; }

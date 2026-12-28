@@ -221,6 +221,12 @@ static unsigned char h5_lookup_attr(const char H5_FAR *name)
     if (h5_ci_eq(name, "height")) return H5_ATTR_HEIGHT;
     if (h5_ci_eq(name, "hidden")) return H5_ATTR_HIDDEN;
     if (h5_ci_eq(name, "onclick")) return H5_ATTR_ONCLICK;
+    if (h5_ci_eq(name, "border")) return H5_ATTR_BORDER;
+    if (h5_ci_eq(name, "align")) return H5_ATTR_ALIGN;
+    if (h5_ci_eq(name, "bgcolor")) return H5_ATTR_BGCOLOR;
+    if (h5_ci_eq(name, "cellpadding")) return H5_ATTR_CELLPADDING;
+    if (h5_ci_eq(name, "action")) return H5_ATTR_ACTION;
+    if (h5_ci_eq(name, "name")) return H5_ATTR_NAME;
     if (h5_ci_starts(name, "data-")) return H5_ATTR_DATA;
     return 0;
 }
