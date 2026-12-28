@@ -178,6 +178,7 @@ typedef struct {
 typedef struct {
     unsigned char kind;
     unsigned char is_new;
+    unsigned char src_key;
     int obj;
     unsigned int idx;
     unsigned int key_off;
@@ -906,25 +907,30 @@ void j9_set_getter_setter(J9_VM J9_FAR *vm, int obj, const char J9_FAR *key,
 {
     unsigned int klen;
     unsigned int pi;
-    int ai;
+    unsigned int scan;
+    int ai = -1;
     if (!vm || !key || obj < 0 || (unsigned int)obj >= vm->n_objs) return;
     klen = j9_fstrlen(key);
-    pi = j9_find_prop_raw(vm, obj, key, klen);
-    if (pi != J9_NONE && (PROPS(vm)[pi].flags & J9_PF_ACC)) {
-        ai = PROPS(vm)[pi].acc_idx;
+    /* Deduplicate matching {getter, setter, user} tuples across objects */
+    for (scan = 0; scan < vm->n_accs; scan++) {
+        if (ACCS(vm)[scan].getter == getter &&
+            ACCS(vm)[scan].setter == setter &&
+            ACCS(vm)[scan].user == user) {
+            ai = (int)scan;
+            break;
+        }
+    }
+    if (ai < 0) {
+        if (vm->n_accs >= J9_MAX_ACCS) {
+            j9_set_err(vm, "Out of accessor slots", J9_FLOW_ERR);
+            return;
+        }
+        ai = (int)vm->n_accs++;
         ACCS(vm)[ai].getter = getter;
         ACCS(vm)[ai].setter = setter;
         ACCS(vm)[ai].user = user;
-        return;
     }
-    if (vm->n_accs >= J9_MAX_ACCS) {
-        j9_set_err(vm, "Out of accessor slots", J9_FLOW_ERR);
-        return;
-    }
-    ai = (int)vm->n_accs++;
-    ACCS(vm)[ai].getter = getter;
-    ACCS(vm)[ai].setter = setter;
-    ACCS(vm)[ai].user = user;
+    pi = j9_find_prop_raw(vm, obj, key, klen);
     if (pi == J9_NONE) {
         if (vm->n_props >= J9_MAX_PROPS) {
             j9_set_err(vm, "Out of property slots", J9_FLOW_ERR);
@@ -1149,16 +1155,26 @@ J9_VAL j9_get_global(J9_VM J9_FAR *vm, const char J9_FAR *name)
 void j9_def_native(J9_VM J9_FAR *vm, int obj, const char J9_FAR *name,
                    J9_NATIVE_FN fn, void J9_FAR *user)
 {
-    unsigned int ni;
+    unsigned int ni = J9_NONE;
+    unsigned int scan;
     J9_VAL fv;
     if (!vm || !name || !fn) return;
-    if (vm->n_nfns >= J9_MAX_NFNS) {
-        j9_set_err(vm, "Out of native function slots", J9_FLOW_ERR);
-        return;
+    /* Deduplicate matching {fn, user} tuples across objects */
+    for (scan = 0; scan < vm->n_nfns; scan++) {
+        if (NFNS(vm)[scan].fn == fn && NFNS(vm)[scan].user == user) {
+            ni = scan;
+            break;
+        }
     }
-    ni = vm->n_nfns++;
-    NFNS(vm)[ni].fn = fn;
-    NFNS(vm)[ni].user = user;
+    if (ni == J9_NONE) {
+        if (vm->n_nfns >= J9_MAX_NFNS) {
+            j9_set_err(vm, "Out of native function slots", J9_FLOW_ERR);
+            return;
+        }
+        ni = vm->n_nfns++;
+        NFNS(vm)[ni].fn = fn;
+        NFNS(vm)[ni].user = user;
+    }
     fv = j9_make_nfn_val(ni);
     if (obj < 0) {
         j9_def_global(vm, name, fv);
@@ -1516,7 +1532,8 @@ static J9_VAL j9_lv_get(J9_VM J9_FAR *vm, const J9_LVAL *lv)
         return j9_undef();
     }
     if (lv->kind == J9_LV_PROP) {
-        return j9_obj_get_raw(vm, lv->obj, vm->str_pool + lv->key_off, lv->key_len);
+        const char J9_FAR *kp = (lv->src_key ? vm->src_pool : vm->str_pool) + lv->key_off;
+        return j9_obj_get_raw(vm, lv->obj, kp, lv->key_len);
     }
     if (lv->kind == J9_LV_ARR) {
         return j9_arr_get(vm, lv->obj, (int)lv->idx);
@@ -1533,13 +1550,15 @@ static void j9_lv_set(J9_VM J9_FAR *vm, const J9_LVAL *lv, J9_VAL val)
             }
         } else {
             /* Implicit global assignment */
-            j9_def_bind(vm, 0, vm->str_pool + lv->key_off, lv->key_len, val, 0);
+            const char J9_FAR *kp = (lv->src_key ? vm->src_pool : vm->str_pool) + lv->key_off;
+            j9_def_bind(vm, 0, kp, lv->key_len, val, 0);
             if (vm->global_obj >= 0) {
-                j9_obj_set_raw(vm, vm->global_obj, vm->str_pool + lv->key_off, lv->key_len, val);
+                j9_obj_set_raw(vm, vm->global_obj, kp, lv->key_len, val);
             }
         }
     } else if (lv->kind == J9_LV_PROP) {
-        j9_obj_set_raw(vm, lv->obj, vm->str_pool + lv->key_off, lv->key_len, val);
+        const char J9_FAR *kp = (lv->src_key ? vm->src_pool : vm->str_pool) + lv->key_off;
+        j9_obj_set_raw(vm, lv->obj, kp, lv->key_len, val);
     } else if (lv->kind == J9_LV_ARR) {
         j9_arr_set(vm, lv->obj, (int)lv->idx, val);
     }
@@ -2466,7 +2485,13 @@ static J9_VAL j9_eval_primary(J9_VM J9_FAR *vm, J9_P *p, J9_LVAL *lv_out)
             if (lv_out) {
                 lv_out->kind = J9_LV_BIND;
                 lv_out->bind_idx = bi;
-                lv_out->key_off = j9_intern_raw(vm, p->src + n_off, n_len);
+                if (bi != J9_NONE) {
+                    lv_out->src_key = 0;
+                    lv_out->key_off = BINDS(vm)[bi].name_off;
+                } else {
+                    lv_out->src_key = 1;
+                    lv_out->key_off = n_off;
+                }
                 lv_out->key_len = n_len;
             }
         }
@@ -2519,8 +2544,9 @@ static J9_VAL j9_eval_primary(J9_VM J9_FAR *vm, J9_P *p, J9_LVAL *lv_out)
                 if (val.type == J9_OBJ) {
                     if (lv_out) {
                         lv_out->kind = J9_LV_PROP;
+                        lv_out->src_key = 1;
                         lv_out->obj = (int)val.i;
-                        lv_out->key_off = j9_intern_raw(vm, p->src + k_off, k_len);
+                        lv_out->key_off = k_off;
                         lv_out->key_len = k_len;
                         lv_out->base_val = this_prev;
                     }
@@ -2561,9 +2587,12 @@ static J9_VAL j9_eval_primary(J9_VM J9_FAR *vm, J9_P *p, J9_LVAL *lv_out)
                     char kb[64];
                     unsigned int kl = (unsigned int)j9_to_str(vm, key_val, kb, 64);
                     if (lv_out) {
+                        unsigned int epi = j9_find_prop_raw(vm, (int)base.i, kb, kl);
                         lv_out->kind = J9_LV_PROP;
+                        lv_out->src_key = 0;
                         lv_out->obj = (int)base.i;
-                        lv_out->key_off = j9_intern_raw(vm, kb, kl);
+                        lv_out->key_off = (epi != J9_NONE) ? PROPS(vm)[epi].key_off
+                                                           : j9_intern_raw(vm, kb, kl);
                         lv_out->key_len = kl;
                         lv_out->base_val = base;
                     }
