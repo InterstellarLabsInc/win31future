@@ -1,0 +1,20 @@
+w\t2_win.lib &
++..\lib\fdwin.lib &
++..\lib\fd_libhs.lib &
++W\fscaler.obj &
++W\fsglue.obj &
++W\sc.obj &
++W\sfnt.obj &
++W\fnt.obj &
++W\fd_hfc.obj &
++W\fd_mac.obj &
++W\fd_fnt.obj &
++W\fd_poly.obj &
++W\rotate.obj &
++W\vdmx.obj &
++W\fd_fnta.obj &
++W\accel.obj &
++W\sca.obj &
++W\scp.obj &
++W\vtable.obj &
++W\thunk16.obj;
