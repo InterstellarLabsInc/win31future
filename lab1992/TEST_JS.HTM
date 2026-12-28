@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Web92 JS92 Live Demo</title>
+  <style>
+    :root {
+      --primary: #1d4ed8;
+      --primary-dark: #1e3a8a;
+      --bg: #e2e8f0;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --ink: #0f172a;
+      --muted: #475569;
+      --ok: #166534;
+      --ok-bg: #dcfce7;
+      --amber-bg: #fef3c7;
+    }
+    body {
+      background-color: var(--bg);
+      color: var(--ink);
+      font-size: 13px;
+    }
+    body.alt {
+      background-color: #1e293b;
+      color: #f1f5f9;
+    }
+    header {
+      background-color: var(--primary-dark);
+      color: #ffffff;
+      padding: 10px 14px;
+      margin-bottom: 10px;
+      border-bottom: 3px solid #60a5fa;
+      display: flex;
+      justify-content: space-between;
+    }
+    .brand {
+      font-size: 16px;
+      font-weight: bold;
+      color: #ffffff;
+    }
+    nav {
+      display: flex;
+      gap: 10px;
+    }
+    nav a {
+      color: #dbeafe;
+      text-decoration: none;
+      font-weight: bold;
+    }
+    main {
+      max-width: 670px;
+      margin: 0 auto;
+    }
+    .hero {
+      background-color: #eff6ff;
+      border: 1px solid #93c5fd;
+      border-left: 4px solid var(--primary);
+      border-radius: 6px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .hero h1 {
+      color: var(--primary-dark);
+      margin-top: 0;
+      margin-bottom: 4px;
+    }
+    .status-pill {
+      background-color: var(--ok-bg);
+      color: var(--ok);
+      border: 1px solid #22c55e;
+      border-radius: 4px;
+      padding: 4px 8px;
+      font-weight: bold;
+      margin-top: 6px;
+    }
+    .cards {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .card {
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      color: #0f172a;
+    }
+    .card-blue {
+      background-color: #dbeafe;
+      border: 1px solid #3b82f6;
+    }
+    .card-amber {
+      background-color: var(--amber-bg);
+      border: 1px solid #f59e0b;
+    }
+    .card-green {
+      background-color: var(--ok-bg);
+      border: 1px solid #22c55e;
+    }
+    .card h3 {
+      margin-top: 0;
+      margin-bottom: 4px;
+      color: #0f172a;
+    }
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .btn-primary {
+      background-color: var(--primary);
+      color: #ffffff;
+      border: 1px solid var(--primary-dark);
+      padding: 5px 12px;
+    }
+    .btn-theme {
+      background-color: #0f766e;
+      color: #ffffff;
+      border: 1px solid #115e59;
+      padding: 5px 12px;
+    }
+    .btn-add {
+      background-color: #b45309;
+      color: #ffffff;
+      border: 1px solid #92400e;
+      padding: 5px 12px;
+    }
+    .count-box {
+      background-color: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 12px;
+      margin-bottom: 10px;
+      color: #0f172a;
+    }
+    #count {
+      font-size: 16px;
+      font-weight: bold;
+      color: #1d4ed8;
+    }
+    table {
+      width: 100%;
+      background-color: #ffffff;
+      border: 1px solid #94a3b8;
+      margin-bottom: 10px;
+      color: #0f172a;
+    }
+    th {
+      background-color: var(--primary);
+      color: #ffffff;
+      padding: 5px 8px;
+      border: 1px solid #1e40af;
+    }
+    td {
+      padding: 4px 8px;
+      border: 1px solid #cbd5e1;
+    }
+    tr.alt {
+      background-color: #f1f5f9;
+    }
+    .list-box {
+      background-color: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 12px;
+      margin-bottom: 10px;
+      color: #0f172a;
+    }
+    footer {
+      background-color: #1e293b;
+      color: #e2e8f0;
+      padding: 6px 12px;
+      text-align: center;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Web92 + JS92 Interactive</div>
+    <nav>
+      <a href="#cards">ES Checks</a>
+      <a href="#actions">Controls</a>
+      <a href="#items">DOM List</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" id="hero-panel">
+      <h1>16-Bit JavaScript Inside Windows 3.1</h1>
+      <p>Clean-room <strong>JS92.OBJ</strong> + <strong>JS92DOM.OBJ</strong> running on zero-FPU MSC 6.0 with live CSSOM reflow.</p>
+      <p id="js-status" class="status-pill">JS92 waiting...</p>
+    </section>
+
+    <section id="cards" class="cards">
+      <div class="card card-blue">
+        <h3>Arrows &amp; Array</h3>
+        <p id="card-array">Pending...</p>
+      </div>
+      <div class="card card-amber">
+        <h3>JSON + for..of</h3>
+        <p id="card-json">Pending...</p>
+      </div>
+      <div class="card card-green">
+        <h3>try / catch</h3>
+        <p id="card-try">Pending...</p>
+      </div>
+    </section>
+
+    <section id="actions" class="btn-row">
+      <button id="btn-count" class="btn-primary">Click Counter</button>
+      <button id="btn-theme" class="btn-theme">Toggle Theme</button>
+      <button id="btn-add" class="btn-add">Add Item</button>
+    </section>
+
+    <section class="count-box" id="counter-panel">
+      <p>Clicks recorded: <span id="count">0</span> | Theme: <span id="theme-label">Light</span></p>
+    </section>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Feature</th>
+          <th>Expression</th>
+          <th>Live Output</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Arrow + Map</td>
+          <td><code>[1,2,3,4].map(x =&gt; x * x)</code></td>
+          <td id="tbl-map">Pending</td>
+        </tr>
+        <tr class="alt">
+          <td>Filter + Reduce</td>
+          <td><code>evens.reduce((a,b) =&gt; a + b, 0)</code></td>
+          <td id="tbl-reduce">Pending</td>
+        </tr>
+        <tr>
+          <td>JSON Roundtrip</td>
+          <td><code>JSON.parse(JSON.stringify(...))</code></td>
+          <td id="tbl-json">Pending</td>
+        </tr>
+        <tr class="alt">
+          <td>Exception Guard</td>
+          <td><code>try { throw "boom"; } catch(e)</code></td>
+          <td id="tbl-try">Pending</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <section id="items" class="list-box">
+      <h3>Dynamic DOM List (<code>createElement('li')</code> + <code>appendChild</code>)</h3>
+      <ul id="item-list">
+        <li>Seed item #1 (HTML5 parsed)</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>Web92 JS92 Demo &mdash; TEST_JS.HTM &copy; 1992-2026</footer>
+
+  <script>
+    (function () {
+      var nums = [1, 2, 3, 4];
+      var sq = nums.map(x => x * x);
+      var evens = sq.filter(x => x % 2 === 0);
+      var sum = evens.reduce((a, b) => a + b, 0);
+
+      var raw = JSON.stringify({ engine: "JS92", year: 1992, tags: ["dom", "css", "es6"] });
+      var parsed = JSON.parse(raw);
+      var totalLen = 0;
+      for (var t of parsed.tags) {
+        totalLen += t.length;
+      }
+
+      var caught = "none";
+      try {
+        throw "caught-ok";
+      } catch (e) {
+        caught = `${e}`;
+      }
+
+      var st = document.getElementById("js-status");
+      if (st) {
+        st.textContent = `${parsed.engine} OK (${parsed.year}): sum=${sum}, tags=${totalLen}, try=${caught}`;
+      }
+
+      document.getElementById("card-array").textContent = `sq=[${sq.join(",")}] sum=${sum}`;
+      document.getElementById("card-json").textContent = `${parsed.engine} tags len=${totalLen}`;
+      document.getElementById("card-try").textContent = `Guard: ${caught}`;
+      document.getElementById("tbl-map").textContent = sq.join(", ");
+      document.getElementById("tbl-reduce").textContent = `${sum}`;
+      document.getElementById("tbl-json").textContent = `${parsed.engine} / ${parsed.year}`;
+      document.getElementById("tbl-try").textContent = caught;
+      document.title = `Web92 JS92 Ready (sum=${sum})`;
+
+      var clicks = 0;
+      var colors = ["#dc2626", "#1d4ed8", "#166534", "#b45309", "#7c3aed"];
+      var countEl = document.getElementById("count");
+      var btnCount = document.getElementById("btn-count");
+      if (btnCount) {
+        btnCount.addEventListener("click", function () {
+          clicks += 1;
+          countEl.textContent = `${clicks}`;
+          countEl.style.color = colors[clicks % colors.length];
+        });
+      }
+
+      var btnTheme = document.getElementById("btn-theme");
+      var hero = document.getElementById("hero-panel");
+      var themeLabel = document.getElementById("theme-label");
+      if (btnTheme) {
+        btnTheme.addEventListener("click", function () {
+          var isAlt = document.body.classList.toggle("alt");
+          if (isAlt) {
+            document.body.style.backgroundColor = "#1e293b";
+            hero.style.backgroundColor = "#dbeafe";
+            themeLabel.textContent = "Slate Dark";
+          } else {
+            document.body.style.backgroundColor = "#e2e8f0";
+            hero.style.backgroundColor = "#eff6ff";
+            themeLabel.textContent = "Light";
+          }
+        });
+      }
+
+      var itemNum = 1;
+      var listEl = document.getElementById("item-list");
+      var btnAdd = document.getElementById("btn-add");
+      if (btnAdd) {
+        btnAdd.addEventListener("click", function () {
+          itemNum += 1;
+          var li = document.createElement("li");
+          li.textContent = `JS item #${itemNum} (created via DOM)`;
+          li.style.color = colors[itemNum % colors.length];
+          listEl.appendChild(li);
+        });
+      }
+
+      console.log("TEST_JS.HTM initialized:", parsed.engine, sum, totalLen, caught);
+    })();
+  </script>
+</body>
+</html>
