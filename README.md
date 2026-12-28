@@ -71,6 +71,25 @@ dosbox-x -conf dosbox-run-386.conf  # 386 Enhanced Mode
 
 ---
 
+## Windows 3.1 (1992) vs. Windows 3.1 Future Edition
+
+| Area | Windows 3.1 (1992) | Windows 3.1 Future Edition |
+|---|---|---|
+| **Boot Splash** | Standard blue Windows 3.1 logo | Custom `Windows 3.1 Future Edition` `560×400` strict `BI_RLE4` splash (`WIN.COM`, `40,604 B`) |
+| **Graphics** | `VGA.DRV` (`640×480×16`) / Video-7 256-color | Custom `S3FUT.DRV` (`99,088 B`, true `800×600×256` S3 Trio64/VESA, software cursor, fixed `PLYBITM8.ASM` banking) |
+| **Mouse** | Stock PS/2 or serial `MOUSE.DRV` | Microsoft Mouse 8.20 (`801`, `10,672 B`) with auto-detected `MouseType=PS2` + `INT 33h`, plus DOSBox-X `autolock=true` (`Ctrl+F10` / middle-click release) |
+| **386 Enhanced Mode** | `WIN386.EXE` + stock VxDs *(stock `VMD/INT33.ASM` hits `INT 6` on duplicate load)* | Fixed `VMD.386` (`INT33.ASM` stray `pop es`), repacked `WIN386.EXE` (`544,789 B`), plus custom Ring-0 **`LABVXD.386`** (`0x7A19`), **`PORTMON.386`** (`0x7A1A`), and `PORTVIEW.EXE` |
+| **Networking & Web** | None built in (needed third-party TCP/IP / Trumpet WinSock) | Clean-room 16-bit **NE2000 ISA (`0x300`) + ARP + IPv4 + ICMP + UDP/DNS + TCP/HTTP 1.0** (`net92.c`, zero COM ports), `WEB92.EXE`, `PING92.EXE`, and local `gemini_web.py` gateway |
+| **AI & App Building** | None | **`STORE92.EXE`** (on-demand C 6.0 Dreamware App Store over HTTP), **`AUTOFIX.EXE`** (Self-Healing Dr. Watson via `TOOLHELP` + `POST /fix`), and **`GEMINI92.EXE`** using in-memory `GEMINI_API_KEY` or local `agy -p` |
+| **Shell & Desktop** | Program Manager, single desktop, stock Control Panel | Clean Program Manager boot with **6 organized bottom-row groups**, plus optional `TASKBAR.EXE` (**4 virtual desktops** `[1][2][3][4]`), `THEME92.EXE`, `TASKPRO.EXE`, and custom Control Panel applet **`FUTURECP.CPL`** |
+| **Classic Apps** | Stock `PROGMAN`, `NOTEPAD`, `CALC`, `WINMINE`, `CLOCK` | Patched from 1992 sources: `PROGMAN` branding, `NOTEPAD` (`Ctrl+G` Go-To-Line + `&Gemini` HTTP menu), `CALC` (live `HEX/DEC/OCT/BIN` strip), `WINMINE` (`F9` X-Ray toggle), `CLOCK` (live `[XXXXK free]` titlebar) |
+| **3D, Audio & Arcade** | Solitaire, Minesweeper, basic `SNDREC` / MIDI | `DOOM92`, `VOXEL92`, `TRACE92`, `RAY92`, `SAND92`, `SCENE92`, `FRACT92`, `PHYS92`, `LIFELAB`, `CUBE3D`, `PLASMA`, `TRACK92` (4-ch OPL3), `MOD92`, `FM92`, `SCOPE92`, `TETRIS92`, `SNAKE92`, `ASTRO92`, `PONG92`, `CHIP8WIN`, `EMU6502` |
+| **Screen Savers** | 5 stock `.SCR` savers | 5 stock + 3 custom: `SSMATRIX.SCR`, `SSLIFE.SCR`, `SSFIRE.SCR` |
+| **Dev & Diagnostics** | External SDK required; log-only Dr. Watson | `WINDEV92` (in-OS C 6.0 IDE), `VBDESIGN` (VB1 Mini), `RESED92`, `HEXDIFF`, `SORT92`, `ASM16`, `WASM16`, `ICONED`, `NEINSPEC`, `SPYPRO`, `MSGSPY92`, `LOUPE92`, `TIMETRVL`, `CRTSHADE`, `FONTDUAL`, `GPFTEST`, `PLAY92` |
+| **Launcher** | Manual DOS / `WIN.COM` | One-command portable macOS **`./START.SH`** (`--386`, `--demo`, `--offline`) with masked `GEMINI_API_KEY` prompt and `./VERIFY.SH` boot suite |
+
+---
+
 ## What's Inside
 
 ### 1. Graphics & Boot Splash (`S3FUT.DRV` & `WIN.COM`)
