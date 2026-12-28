@@ -44,29 +44,29 @@ A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)**
 
 ```bash
 brew install dosbox-x
-# No API keys needed! Local `agy` CLI powers optional live Gemini HTTP endpoints.
+# Optional: ./START.SH prompts for GEMINI_API_KEY (masked, in memory only, never saved),
+# or press Enter to use the local `agy` CLI instead.
 ```
 
-### 2. Clean Default Boot (Standard Mode, `800×600×256` `S3FUT.DRV`)
-
-Opens straight to a spotless **Program Manager** with **`Main`** open and **`Accessories`**, **`Games`**, **`1992+ Lab`**, **`Gemini 1992+`**, **`Future 3D`**, and **`Arcade & Dev`** lined up neatly in one row:
+### 2. One-Command Launch on macOS
 
 ```bash
-dosbox-x -conf dosbox-run.conf
+./START.SH            # Clean default boot (800x600x256 S3FUT.DRV + PS/2 mouse + NE2000 HTTP)
+./START.SH --386      # 386 Enhanced Mode (WIN /3 /N /B + LABVXD.386 + PORTMON.386)
+./START.SH --demo     # Live showcase suite (restores clean WIN.INI run= on exit)
+./START.SH --offline  # Clean boot without starting gemini_web.py
 ```
 
-### 3. Live NE2000 Internet Showcase (`gemini_web.py` + `dosbox-run-net.conf`)
+- **Mouse:** Click inside the DOSBox-X window to capture (`autolock=true`). Press **`Ctrl+F10`** or **middle-click** to release back to macOS.
+- All run configs (`dosbox-run.conf`, `dosbox-run-386.conf`, `dosbox-run-net.conf`) use portable relative paths (`mount c .`, `captures=logs/caps`).
+- *Note:* Because this repository is public, `windows/` (compiled Windows 3.1 binaries) and the unedited `win31/` source tree remain `.gitignore`d—drop in your locally built `windows/` directory to boot.
 
-Starts `gemini_web.py` (`127.0.0.1:8080` ↔ guest `10.0.2.2:8080` over emulated NE2000 `0x300` + libslirp), launches `TASKBAR`, `DOOM92`, `VOXEL92`, `TRACK92`, `WEB92`, and `STORE92`, and restores clean `WIN.INI run=` on exit:
-
-```bash
-./LAUNCH_DEMO.SH
-```
-
-### 4. 386 Enhanced Mode (`WIN /3 /N /B` + `LABVXD.386` + `PORTMON.386`)
+### 3. Direct DOSBox-X Commands
 
 ```bash
-dosbox-x -conf dosbox-run-386.conf
+dosbox-x -conf dosbox-run.conf      # Standard Mode clean boot
+./LAUNCH_DEMO.SH                    # Showcase suite + gemini_web.py (127.0.0.1:8080 <-> 10.0.2.2:8080)
+dosbox-x -conf dosbox-run-386.conf  # 386 Enhanced Mode
 ```
 
 ---
@@ -76,6 +76,7 @@ dosbox-x -conf dosbox-run-386.conf
 ### 1. Graphics & Boot Splash (`S3FUT.DRV` & `WIN.COM`)
 - **`win31/drivers/display/8plane/s3fut/` → `windows/SYSTEM/S3FUT.DRV` (`99,088 B`)**: Adapted from `v7vga/` (`v7vga/` untouched) for DOSBox-X `machine=svga_s3`: VESA `INT 10h AX=4F02h` mode init (`800×600×256` default `0103h`), S3 Trio64 `CR38/CR39` unlock, direct `CR35/CR51` 64KB banking across `BANK.INC`, `VGAUTIL.ASM`, `PLYBITM8.ASM` (`SetCurrentBankDL`), and `POLYLINE.ASM`, forced `swcurs_funcs` software cursor, and packed-8bpp `BBLT.ASM` routing. Fixed a sneaky Video-7 leftover in `PLYBITM8.ASM` that caused `-64` scanline bevel shifts.
 - **`win31/core/winoldap/setup/logo/` → `windows/WIN.COM` (`40,604 B`)**: Custom `560×400` strict `BI_RLE4` `VGALOGO.RLE` boot splash (`make_future_logo.py`) repacked cleanly with `win.cnf` + `vgalogo.lgo`.
+- **`win31/drivers/mouse/801/` → `windows/SYSTEM/MOUSE.DRV` (`10,672 B`)**: Genuine Microsoft Mouse Version 8.20 driver with PS/2 (`MouseType=PS2`) and `INT 33h` support, replacing `MSCMOUSE.DRV`. All DOSBox-X run configs enable `autolock=true`, `autolock_feedback=none`, and `middle_unlock=auto`.
 
 ### 2. 386 Enhanced Mode Cracked (`WIN386.EXE` + Ring-0 VxDs)
 - **Root cause of the `INT 6` (`#UD`) crash loop**:
@@ -88,7 +89,7 @@ dosbox-x -conf dosbox-run-386.conf
 
 ### 3. Clean-Room NE2000 Internet Suite (`gemini_web.py`, `net92.c`)
 **Zero COM ports. Zero API keys. Zero external TSRs or third-party TCP/IP code.**
-- **`gemini_web.py`**: Local threaded HTTP/1.0 server on `127.0.0.1:8080` (guest `10.0.2.2:8080`). Always sends `Content-Length` + `Connection: close`. Routes: `GET /`, `GET /ping`, `GET /status`, `GET /ask?q=...`, `POST /ask`, `GET /store`, `POST /store` (`name|spec` → compiles `windows/<NAME>.EXE` via DOSBox-X C 6.0), `GET /autofix`, `POST /fix` (`file|fault` → patches via local `agy -p`, compiles preserving `.def`, restores on failure).
+- **`gemini_web.py`**: Local threaded HTTP/1.0 server on `127.0.0.1:8080` (guest `10.0.2.2:8080`). Uses in-memory `GEMINI_API_KEY` (via `gemini-3.8-flash`, override with `GEMINI_MODEL`) when provided at launch, or falls back to local `agy -p`. Always sends `Content-Length` + `Connection: close`. Routes: `GET /`, `GET /ping`, `GET /status`, `GET /ask?q=...`, `POST /ask`, `GET /store`, `POST /store` (`name|spec` → compiles `windows/<NAME>.EXE` via DOSBox-X C 6.0), `GET /autofix`, `POST /fix` (`file|fault` → patches via Gemini, compiles preserving `.def`, restores on failure).
 - **`lab1992/net92.h` + `net92.c`**: Clean-room 16-bit C 6.0 `-AM` polling NE2000 (`0x300`, MAC `AC:DE:48:31:19:92`, word-mode DMA, RX ring `0x4C..0x7F`, zero IRQs) + ARP + IPv4 + ICMP Echo + UDP/DNS + TCP/HTTP 1.0 client library (`DGROUP ~4.2 KB`).
 - **`WEB92.EXE`**: HTTP/1.0 browser with URL bar, `Go`, `Home`, `Status`, `Ping`, `Example`, and basic HTML tag/entity renderer.
 - **`PING92.EXE`**: ICMP ping utility with `10.0.2.2`, `10.0.2.3`, `1.1.1.1` presets and hostname DNS resolution.

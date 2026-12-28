@@ -1,9 +1,8 @@
 logs/
 tmp/
+__pycache__/
 windows/
 dosbox-build.conf
-dosbox-run.conf
-dosbox-run-386.conf
 dosbox-run-gemini.conf
 RUN.BAT
 lab1992/*.EXE

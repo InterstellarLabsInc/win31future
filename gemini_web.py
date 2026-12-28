@@ -2,16 +2,20 @@
 """Local HTTP/1.0 web server for Windows 3.1 Future Edition (127.0.0.1:8080).
 
 Reachable from Windows 3.1 inside DOSBox-X via NE2000 + libslirp at 10.0.2.2:8080.
-Uses the local host `agy -p` CLI — zero API keys stored or required anywhere.
+Uses GEMINI_API_KEY in-memory (via Gemini REST API) when set, or falls back to
+the local host `agy -p` CLI. Nothing is ever saved to disk or committed.
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.request
 from urllib.parse import parse_qs, urlparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -22,6 +26,7 @@ TMP_DIR = os.path.join(ROOT, "tmp")
 
 HOST = "127.0.0.1"
 PORT = 8080
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
 
 BUILD_LOCK = threading.Lock()
 
@@ -66,7 +71,50 @@ def sanitize_ascii(text: str, max_len: int = 1600) -> str:
     return cleaned.replace("\n", "\r\n")
 
 
+def call_gemini_api(prompt: str, api_key: str, timeout_s: int = 45) -> str:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+    payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        err_msg = ""
+        try:
+            err_json = json.loads(exc.read().decode("utf-8", errors="replace"))
+            err_msg = str(err_json.get("error", {}).get("message", ""))[:180]
+        except Exception:
+            pass
+        return f"ERROR: Gemini API HTTP {exc.code}: {err_msg or exc.reason}"
+    except urllib.error.URLError as exc:
+        return f"ERROR: Gemini API network error: {exc.reason}"
+    except TimeoutError:
+        return "ERROR: Gemini API request timed out."
+    except Exception as exc:
+        return f"ERROR: Gemini API failed: {type(exc).__name__}"
+
+    candidates = data.get("candidates") or []
+    if not candidates:
+        return "ERROR: Gemini API returned no candidates."
+    parts = candidates[0].get("content", {}).get("parts") or []
+    texts = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")]
+    out = "".join(texts).strip()
+    return out if out else "ERROR: Gemini API returned empty text."
+
+
 def call_gemini(prompt: str, timeout_s: int = 45) -> str:
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if api_key:
+        return call_gemini_api(prompt, api_key, timeout_s=timeout_s)
+
     cmd = [
         "agy",
         "-p",
@@ -84,7 +132,7 @@ def call_gemini(prompt: str, timeout_s: int = 45) -> str:
     except subprocess.TimeoutExpired:
         return "ERROR: Gemini request timed out."
     except FileNotFoundError:
-        return "ERROR: Local agy CLI not found on host PATH."
+        return "ERROR: Set GEMINI_API_KEY or install local agy CLI on host PATH."
     except Exception as exc:
         return f"ERROR: {exc}"
 
@@ -339,7 +387,7 @@ HOME_HTML = """<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">
 <li><a href="/ask?q=Hello+from+Windows+3.1+in+1992">Ask Gemini</a> - Live AI query over HTTP/1.0</li>
 </ul>
 <hr>
-<p>Served by gemini_web.py on 127.0.0.1:8080 (no API keys stored).</p>
+<p>Served by gemini_web.py on 127.0.0.1:8080 (keys kept in memory only, never saved).</p>
 </body>
 </html>
 """
@@ -418,13 +466,15 @@ class GeminiWebHandler(BaseHTTPRequestHandler):
             agy_path = shutil.which("agy")
             agy_state = "AVAILABLE" if agy_path else "MISSING"
             dosbox_state = "AVAILABLE" if shutil.which("dosbox-x") else "MISSING"
+            has_key = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+            auth_mode = f"GEMINI_API_KEY ({GEMINI_MODEL}, in-memory)" if has_key else "LOCAL_AGY_CLI"
             body = (
                 "STATUS|ONLINE\r\n"
                 f"SERVER|Windows 3.1 Future Edition HTTP/1.0 ({HOST}:{PORT})\r\n"
+                f"AUTH|{auth_mode}\r\n"
                 f"AGY_CLI|{agy_state}\r\n"
                 f"DOSBOX_X|{dosbox_state}\r\n"
                 "BRIDGE|NE2000 0x300 / libslirp (10.0.2.2:8080)\r\n"
-                "API_KEYS|NONE (uses local agy -p)\r\n"
             )
             self._send_text(200, body)
             return
@@ -496,7 +546,9 @@ def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
     srv = ThreadingHTTPServer((HOST, port), GeminiWebHandler)
     print(f"[gemini_web] Listening on http://{HOST}:{port}/ (guest: http://10.0.2.2:{port}/)", flush=True)
-    print("[gemini_web] Mode: HTTP/1.0 | Zero API keys | Local agy CLI", flush=True)
+    has_key = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    mode_desc = f"Gemini REST API ({GEMINI_MODEL}, key in memory)" if has_key else "Local agy CLI"
+    print(f"[gemini_web] Mode: HTTP/1.0 | {mode_desc} | Nothing written to disk", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
