@@ -1,0 +1,14 @@
+NAME         WIN95UI WINDOWAPI
+DESCRIPTION  'Non-Destructive Win95 Shell Decorator, Shadow, Gradient & Live Drag'
+EXETYPE      WINDOWS
+STUB         'WINSTUB.EXE'
+CODE         PRELOAD MOVEABLE DISCARDABLE
+DATA         PRELOAD MOVEABLE MULTIPLE
+HEAPSIZE     4096
+STACKSIZE    8192
+EXPORTS
+    WndProc          @1
+    ShadowWndProc    @2
+    CloseOvlWndProc  @3
+    PreviewWndProc   @4
+    NcHookProc       @5
