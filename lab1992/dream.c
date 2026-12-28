@@ -1,303 +1,229 @@
 #include <windows.h>
 #include <stdlib.h>
 
-#define NUM_STARS   64
-#define MAX_CIRCLES 14
-#define INIT_CIRCLES 8
-#define NUM_COLORS  12
-#define TIMER_ID    1
-#define TIMER_MS    33
+#define MAX_SPARKLES 24
+#define NUM_BANDS    8
 
-typedef struct {
-    int x;
-    int y;
-    int z;
-    int prev_sx;
-    int prev_sy;
-} STAR;
-
-typedef struct {
+typedef struct tagSPARKLE {
     int x;
     int y;
     int vx;
     int vy;
-    int r;
-    int color_idx;
-} CIRCLE;
+    int size;
+    COLORREF color;
+    int active;
+} SPARKLE;
 
-static STAR g_stars[NUM_STARS];
-static CIRCLE g_circles[MAX_CIRCLES];
-static int g_num_circles = INIT_CIRCLES;
-static int g_next_replace = 0;
-static int g_warp = 4;
-static int g_pulse_x = -1;
-static int g_pulse_y = -1;
-static int g_pulse_r = 0;
+static SPARKLE g_sparkles[MAX_SPARKLES];
 static int g_tick = 0;
+static int g_nightMode = 0;
+static int g_hiIndex = 0;
 
-static COLORREF g_rainbow[NUM_COLORS] = {
-    RGB(255,  48,  48),
-    RGB(255, 140,   0),
-    RGB(255, 220,   0),
-    RGB(160, 255,  40),
-    RGB( 40, 255,  90),
-    RGB(  0, 255, 190),
-    RGB(  0, 210, 255),
-    RGB( 40, 120, 255),
-    RGB(120,  60, 255),
-    RGB(200,  40, 255),
-    RGB(255,  40, 190),
-    RGB(255,  80, 120)
+static COLORREF g_dayColors[NUM_BANDS] = {
+    RGB(40, 120, 220),
+    RGB(60, 150, 235),
+    RGB(90, 180, 245),
+    RGB(130, 205, 250),
+    RGB(175, 225, 255),
+    RGB(220, 240, 255),
+    RGB(255, 230, 210),
+    RGB(255, 200, 190)
 };
 
-long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+static COLORREF g_nightColors[NUM_BANDS] = {
+    RGB(10, 10, 45),
+    RGB(20, 18, 70),
+    RGB(35, 25, 95),
+    RGB(55, 35, 120),
+    RGB(80, 45, 140),
+    RGB(115, 60, 155),
+    RGB(150, 80, 165),
+    RGB(185, 105, 170)
+};
 
-static void ResetStar(STAR FAR *s, int initial)
-{
-    s->x = (rand() % 320) - 160;
-    s->y = (rand() % 220) - 110;
-    if (s->x == 0 && s->y == 0) {
-        s->x = 12;
-    }
-    s->z = initial ? (rand() % 240) + 16 : 255;
-    s->prev_sx = -1;
-    s->prev_sy = -1;
-}
+static COLORREF g_sparkColors[6] = {
+    RGB(255, 255, 85),
+    RGB(255, 85, 255),
+    RGB(85, 255, 255),
+    RGB(255, 120, 85),
+    RGB(120, 255, 120),
+    RGB(255, 255, 255)
+};
 
-static void InitScene(int w, int h)
-{
-    int i;
-    int vx;
-    int vy;
+static char *g_greetings[4] = {
+    "HI!",
+    "HI THERE!",
+    "DREAM ON!",
+    "HELLO 1992!"
+};
 
-    if (w < 100) {
-        w = 360;
-    }
-    if (h < 100) {
-        h = 230;
-    }
-
-    srand((unsigned int)GetTickCount());
-
-    for (i = 0; i < NUM_STARS; i++) {
-        ResetStar(&g_stars[i], 1);
-    }
-
-    for (i = 0; i < MAX_CIRCLES; i++) {
-        g_circles[i].r = 10 + (rand() % 14);
-        g_circles[i].x = g_circles[i].r + (rand() % (w - g_circles[i].r * 2));
-        g_circles[i].y = g_circles[i].r + (rand() % (h - g_circles[i].r * 2));
-        vx = (rand() % 5) + 2;
-        vy = (rand() % 4) + 2;
-        if (rand() % 2) {
-            vx = -vx;
-        }
-        if (rand() % 2) {
-            vy = -vy;
-        }
-        g_circles[i].vx = vx;
-        g_circles[i].vy = vy;
-        g_circles[i].color_idx = i % NUM_COLORS;
-    }
-    g_num_circles = INIT_CIRCLES;
-}
-
-static void UpdateScene(int w, int h)
+static void InitSparkles(int w, int h)
 {
     int i;
-    int cx;
-    int cy;
-    int sx;
-    int sy;
-
-    if (w <= 0 || h <= 0) {
-        return;
-    }
-
-    cx = w / 2;
-    cy = h / 2;
-    g_tick++;
-
-    for (i = 0; i < NUM_STARS; i++) {
-        if (g_stars[i].z > g_warp) {
-            sx = cx + (g_stars[i].x * 128) / g_stars[i].z;
-            sy = cy + (g_stars[i].y * 128) / g_stars[i].z;
-            g_stars[i].prev_sx = sx;
-            g_stars[i].prev_sy = sy;
-            g_stars[i].z -= g_warp;
-        } else {
-            ResetStar(&g_stars[i], 0);
-        }
-
-        sx = cx + (g_stars[i].x * 128) / g_stars[i].z;
-        sy = cy + (g_stars[i].y * 128) / g_stars[i].z;
-        if (sx < 0 || sx >= w || sy < 0 || sy >= h || g_stars[i].z <= 4) {
-            ResetStar(&g_stars[i], 0);
-        }
-    }
-
-    for (i = 0; i < g_num_circles; i++) {
-        g_circles[i].x += g_circles[i].vx;
-        g_circles[i].y += g_circles[i].vy;
-
-        if (g_circles[i].x - g_circles[i].r < 0) {
-            g_circles[i].x = g_circles[i].r;
-            g_circles[i].vx = -g_circles[i].vx;
-            g_circles[i].color_idx = (g_circles[i].color_idx + 1) % NUM_COLORS;
-        } else if (g_circles[i].x + g_circles[i].r >= w) {
-            g_circles[i].x = w - g_circles[i].r - 1;
-            g_circles[i].vx = -g_circles[i].vx;
-            g_circles[i].color_idx = (g_circles[i].color_idx + 1) % NUM_COLORS;
-        }
-
-        if (g_circles[i].y - g_circles[i].r < 0) {
-            g_circles[i].y = g_circles[i].r;
-            g_circles[i].vy = -g_circles[i].vy;
-            g_circles[i].color_idx = (g_circles[i].color_idx + 1) % NUM_COLORS;
-        } else if (g_circles[i].y + g_circles[i].r >= h) {
-            g_circles[i].y = h - g_circles[i].r - 1;
-            g_circles[i].vy = -g_circles[i].vy;
-            g_circles[i].color_idx = (g_circles[i].color_idx + 1) % NUM_COLORS;
-        }
-
-        if ((g_tick % 6) == 0) {
-            g_circles[i].color_idx = (g_circles[i].color_idx + 1) % NUM_COLORS;
-        }
-    }
-
-    if (g_pulse_r > 0) {
-        g_pulse_r += 6;
-        if (g_pulse_r > 90) {
-            g_pulse_r = 0;
-        }
+    for (i = 0; i < MAX_SPARKLES; i++) {
+        g_sparkles[i].x = rand() % (w > 20 ? w : 360);
+        g_sparkles[i].y = rand() % (h > 20 ? h : 220);
+        g_sparkles[i].vx = (rand() % 5) - 2;
+        g_sparkles[i].vy = -1 - (rand() % 3);
+        g_sparkles[i].size = 3 + (rand() % 5);
+        g_sparkles[i].color = g_sparkColors[i % 6];
+        g_sparkles[i].active = 1;
     }
 }
 
-static void DrawScene(HDC hdc, int w, int h)
+static void SpawnBurst(int mx, int my)
 {
-    HDC hMemDC;
-    HBITMAP hBmp;
-    HBITMAP hOldBmp;
+    int i;
+    int spawned;
+    spawned = 0;
+    for (i = 0; i < MAX_SPARKLES && spawned < 8; i++) {
+        g_sparkles[i].x = mx;
+        g_sparkles[i].y = my;
+        g_sparkles[i].vx = (rand() % 9) - 4;
+        g_sparkles[i].vy = (rand() % 9) - 5;
+        if (g_sparkles[i].vx == 0 && g_sparkles[i].vy == 0) {
+            g_sparkles[i].vy = -3;
+        }
+        g_sparkles[i].size = 4 + (rand() % 6);
+        g_sparkles[i].color = g_sparkColors[rand() % 6];
+        g_sparkles[i].active = 1;
+        spawned++;
+    }
+}
+
+static void DrawScene(HWND hWnd, HDC hdc)
+{
     RECT rc;
-    HBRUSH hBgBrush;
-    HBRUSH hBrush;
-    HBRUSH hOldBrush;
+    RECT rcBand;
+    int w;
+    int h;
+    int i;
+    int bandH;
+    int bobY;
+    int faceX;
+    int faceY;
+    int bubX;
+    int bubY;
+    HBRUSH hBr;
+    HBRUSH hOldBr;
     HPEN hPen;
     HPEN hOldPen;
-    int i;
-    int cx;
-    int cy;
-    int sx;
-    int sy;
-    int shade;
-    COLORREF starColor;
-    COLORREF col;
-    int x;
-    int y;
-    int r;
-    static char szBanner[] = "Click: Burst  |  Right-Click: Warp";
+    COLORREF *pal;
+    char *greet;
 
+    GetClientRect(hWnd, &rc);
+    w = rc.right - rc.left;
+    h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) {
         return;
     }
 
-    hMemDC = CreateCompatibleDC(hdc);
-    hBmp = CreateCompatibleBitmap(hdc, w, h);
-    hOldBmp = (HBITMAP)SelectObject(hMemDC, hBmp);
-
-    rc.left = 0;
-    rc.top = 0;
-    rc.right = w;
-    rc.bottom = h;
-    hBgBrush = CreateSolidBrush(RGB(8, 8, 24));
-    FillRect(hMemDC, &rc, hBgBrush);
-    DeleteObject(hBgBrush);
-
-    cx = w / 2;
-    cy = h / 2;
-
-    for (i = 0; i < NUM_STARS; i++) {
-        sx = cx + (g_stars[i].x * 128) / g_stars[i].z;
-        sy = cy + (g_stars[i].y * 128) / g_stars[i].z;
-        shade = 255 - g_stars[i].z;
-        if (shade < 60) {
-            shade = 60;
-        }
-        if ((i % 5) == 0) {
-            starColor = RGB(shade / 2, shade, 255);
-        } else if ((i % 7) == 0) {
-            starColor = RGB(255, shade, shade / 2);
-        } else {
-            starColor = RGB(shade, shade, shade);
-        }
-
-        hPen = CreatePen(PS_SOLID, (g_stars[i].z < 80) ? 2 : 1, starColor);
-        hOldPen = (HPEN)SelectObject(hMemDC, hPen);
-        if (g_stars[i].prev_sx >= 0 && g_stars[i].prev_sy >= 0) {
-            MoveTo(hMemDC, g_stars[i].prev_sx, g_stars[i].prev_sy);
-            LineTo(hMemDC, sx, sy);
-        } else {
-            MoveTo(hMemDC, sx, sy);
-            LineTo(hMemDC, sx + 1, sy);
-        }
-        SelectObject(hMemDC, hOldPen);
-        DeleteObject(hPen);
+    pal = g_nightMode ? g_nightColors : g_dayColors;
+    bandH = (h / NUM_BANDS) + 1;
+    for (i = 0; i < NUM_BANDS; i++) {
+        rcBand.left = 0;
+        rcBand.right = w;
+        rcBand.top = i * bandH;
+        rcBand.bottom = (i + 1) * bandH;
+        hBr = CreateSolidBrush(pal[i]);
+        FillRect(hdc, &rcBand, hBr);
+        DeleteObject(hBr);
     }
 
-    if (g_pulse_r > 0) {
-        hPen = CreatePen(PS_SOLID, 2, g_rainbow[(g_tick / 2) % NUM_COLORS]);
-        hOldPen = (HPEN)SelectObject(hMemDC, hPen);
-        hOldBrush = (HBRUSH)SelectObject(hMemDC, GetStockObject(NULL_BRUSH));
-        Ellipse(hMemDC,
-                g_pulse_x - g_pulse_r,
-                g_pulse_y - g_pulse_r,
-                g_pulse_x + g_pulse_r,
-                g_pulse_y + g_pulse_r);
-        SelectObject(hMemDC, hOldBrush);
-        SelectObject(hMemDC, hOldPen);
-        DeleteObject(hPen);
-    }
+    /* Rolling dream hills */
+    hPen = CreatePen(PS_SOLID, 1, g_nightMode ? RGB(40, 110, 90) : RGB(40, 165, 75));
+    hOldPen = (HPEN)SelectObject(hdc, hPen);
+    hBr = CreateSolidBrush(g_nightMode ? RGB(30, 90, 75) : RGB(60, 195, 95));
+    hOldBr = (HBRUSH)SelectObject(hdc, hBr);
+    Ellipse(hdc, -40, h - 75, w / 2 + 60, h + 65);
+    Ellipse(hdc, w / 2 - 40, h - 65, w + 50, h + 75);
+    SelectObject(hdc, hOldBr);
+    DeleteObject(hBr);
+    SelectObject(hdc, hOldPen);
+    DeleteObject(hPen);
 
-    for (i = 0; i < g_num_circles; i++) {
-        x = g_circles[i].x;
-        y = g_circles[i].y;
-        r = g_circles[i].r;
-        col = g_rainbow[g_circles[i].color_idx];
+    /* Floating sparkles and stars */
+    for (i = 0; i < MAX_SPARKLES; i++) {
+        if (g_sparkles[i].active) {
+            int sx;
+            int sy;
+            int sz;
+            sx = g_sparkles[i].x;
+            sy = g_sparkles[i].y;
+            sz = g_sparkles[i].size;
 
-        hBrush = CreateSolidBrush(col);
-        hPen = CreatePen(PS_SOLID, 1, RGB(255, 255, 255));
-        hOldBrush = (HBRUSH)SelectObject(hMemDC, hBrush);
-        hOldPen = (HPEN)SelectObject(hMemDC, hPen);
-        Ellipse(hMemDC, x - r, y - r, x + r, y + r);
-        SelectObject(hMemDC, hOldBrush);
-        SelectObject(hMemDC, hOldPen);
-        DeleteObject(hBrush);
-        DeleteObject(hPen);
+            hPen = CreatePen(PS_SOLID, 1, g_sparkles[i].color);
+            hOldPen = (HPEN)SelectObject(hdc, hPen);
+            hBr = CreateSolidBrush(g_sparkles[i].color);
+            hOldBr = (HBRUSH)SelectObject(hdc, hBr);
 
-        if (r > 8) {
-            hBrush = CreateSolidBrush(RGB(255, 255, 255));
-            hOldBrush = (HBRUSH)SelectObject(hMemDC, hBrush);
-            hOldPen = (HPEN)SelectObject(hMemDC, GetStockObject(NULL_PEN));
-            Ellipse(hMemDC,
-                    x - r / 2,
-                    y - r / 2,
-                    x - r / 6 + 2,
-                    y - r / 6 + 2);
-            SelectObject(hMemDC, hOldBrush);
-            SelectObject(hMemDC, hOldPen);
-            DeleteObject(hBrush);
+            Ellipse(hdc, sx - sz, sy - sz, sx + sz, sy + sz);
+            MoveTo(hdc, sx - sz - 3, sy);
+            LineTo(hdc, sx + sz + 4, sy);
+            MoveTo(hdc, sx, sy - sz - 3);
+            LineTo(hdc, sx, sy + sz + 4);
+
+            SelectObject(hdc, hOldBr);
+            DeleteObject(hBr);
+            SelectObject(hdc, hOldPen);
+            DeleteObject(hPen);
         }
     }
 
-    SetBkMode(hMemDC, TRANSPARENT);
-    SetTextColor(hMemDC, RGB(190, 220, 255));
-    TextOut(hMemDC, 8, h - 20, szBanner, lstrlen(szBanner));
+    /* Bouncing smiley character */
+    bobY = ((g_tick / 2) % 12) - 6;
+    if (bobY < 0) {
+        bobY = -bobY;
+    }
+    faceX = w / 3;
+    faceY = (h / 2) + 10 + bobY;
 
-    BitBlt(hdc, 0, 0, w, h, hMemDC, 0, 0, SRCCOPY);
+    hPen = CreatePen(PS_SOLID, 2, RGB(80, 50, 0));
+    hOldPen = (HPEN)SelectObject(hdc, hPen);
+    hBr = CreateSolidBrush(RGB(255, 225, 65));
+    hOldBr = (HBRUSH)SelectObject(hdc, hBr);
+    Ellipse(hdc, faceX - 34, faceY - 34, faceX + 34, faceY + 34);
+    SelectObject(hdc, hOldBr);
+    DeleteObject(hBr);
 
-    SelectObject(hMemDC, hOldBmp);
-    DeleteObject(hBmp);
-    DeleteDC(hMemDC);
+    /* Eyes */
+    hBr = CreateSolidBrush(RGB(40, 30, 20));
+    hOldBr = (HBRUSH)SelectObject(hdc, hBr);
+    Ellipse(hdc, faceX - 15, faceY - 14, faceX - 7, faceY - 4);
+    Ellipse(hdc, faceX + 7, faceY - 14, faceX + 15, faceY - 4);
+    SelectObject(hdc, hOldBr);
+    DeleteObject(hBr);
+
+    /* Smile */
+    MoveTo(hdc, faceX - 15, faceY + 6);
+    LineTo(hdc, faceX - 8, faceY + 14);
+    LineTo(hdc, faceX + 8, faceY + 14);
+    LineTo(hdc, faceX + 15, faceY + 6);
+
+    SelectObject(hdc, hOldPen);
+    DeleteObject(hPen);
+
+    /* Speech bubble */
+    bubX = faceX + 46;
+    bubY = faceY - 58;
+    hPen = CreatePen(PS_SOLID, 2, RGB(40, 40, 90));
+    hOldPen = (HPEN)SelectObject(hdc, hPen);
+    hBr = CreateSolidBrush(RGB(255, 255, 255));
+    hOldBr = (HBRUSH)SelectObject(hdc, hBr);
+    Rectangle(hdc, bubX, bubY, bubX + 128, bubY + 42);
+    SelectObject(hdc, hOldBr);
+    DeleteObject(hBr);
+    SelectObject(hdc, hOldPen);
+    DeleteObject(hPen);
+
+    SetBkMode(hdc, TRANSPARENT);
+    greet = g_greetings[g_hiIndex % 4];
+    SetTextColor(hdc, RGB(220, 40, 120));
+    TextOut(hdc, bubX + 14, bubY + 12, greet, lstrlen(greet));
+
+    /* Footer hint */
+    SetTextColor(hdc, RGB(255, 255, 255));
+    TextOut(hdc, 10, h - 20, "Click: Sparkle & Greet  |  Right-Click: Day/Night", 49);
 }
 
 long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -305,66 +231,62 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
     PAINTSTRUCT ps;
     HDC hdc;
     RECT rc;
-    int idx;
-    int mx;
-    int my;
+    int i;
+    int w;
+    int h;
 
     switch (msg) {
     case WM_CREATE:
-        GetClientRect(hWnd, &rc);
-        InitScene(rc.right - rc.left, rc.bottom - rc.top);
-        SetTimer(hWnd, TIMER_ID, TIMER_MS, NULL);
+        srand(1992);
+        InitSparkles(380, 260);
+        SetTimer(hWnd, 1, 65, NULL);
         return 0L;
 
     case WM_TIMER:
+        g_tick++;
         GetClientRect(hWnd, &rc);
-        UpdateScene(rc.right - rc.left, rc.bottom - rc.top);
+        w = rc.right - rc.left;
+        h = rc.bottom - rc.top;
+        if (w < 40) {
+            w = 380;
+        }
+        if (h < 40) {
+            h = 260;
+        }
+        for (i = 0; i < MAX_SPARKLES; i++) {
+            g_sparkles[i].x += g_sparkles[i].vx;
+            g_sparkles[i].y += g_sparkles[i].vy;
+            if (g_sparkles[i].y < -10 || g_sparkles[i].y > h + 10 ||
+                g_sparkles[i].x < -10 || g_sparkles[i].x > w + 10) {
+                g_sparkles[i].x = rand() % w;
+                g_sparkles[i].y = h + 5;
+                g_sparkles[i].vx = (rand() % 5) - 2;
+                g_sparkles[i].vy = -1 - (rand() % 3);
+                g_sparkles[i].color = g_sparkColors[rand() % 6];
+            }
+        }
         InvalidateRect(hWnd, NULL, FALSE);
         return 0L;
 
     case WM_LBUTTONDOWN:
-        mx = (int)LOWORD(lParam);
-        my = (int)HIWORD(lParam);
-        if (g_num_circles < MAX_CIRCLES) {
-            idx = g_num_circles;
-            g_num_circles++;
-        } else {
-            idx = g_next_replace;
-            g_next_replace = (g_next_replace + 1) % MAX_CIRCLES;
-        }
-        g_circles[idx].x = mx;
-        g_circles[idx].y = my;
-        g_circles[idx].r = 10 + (rand() % 14);
-        g_circles[idx].vx = (rand() % 7) - 3;
-        g_circles[idx].vy = (rand() % 7) - 3;
-        if (g_circles[idx].vx == 0) {
-            g_circles[idx].vx = 3;
-        }
-        if (g_circles[idx].vy == 0) {
-            g_circles[idx].vy = -3;
-        }
-        g_circles[idx].color_idx = rand() % NUM_COLORS;
-        g_pulse_x = mx;
-        g_pulse_y = my;
-        g_pulse_r = 4;
+        g_hiIndex = (g_hiIndex + 1) % 4;
+        SpawnBurst(LOWORD(lParam), HIWORD(lParam));
+        InvalidateRect(hWnd, NULL, FALSE);
         return 0L;
 
     case WM_RBUTTONDOWN:
-        g_warp = (g_warp == 4) ? 10 : 4;
+        g_nightMode = !g_nightMode;
+        InvalidateRect(hWnd, NULL, FALSE);
         return 0L;
-
-    case WM_ERASEBKGND:
-        return 1L;
 
     case WM_PAINT:
         hdc = BeginPaint(hWnd, &ps);
-        GetClientRect(hWnd, &rc);
-        DrawScene(hdc, rc.right - rc.left, rc.bottom - rc.top);
+        DrawScene(hWnd, hdc);
         EndPaint(hWnd, &ps);
         return 0L;
 
     case WM_DESTROY:
-        KillTimer(hWnd, TIMER_ID);
+        KillTimer(hWnd, 1);
         PostQuitMessage(0);
         return 0L;
     }
@@ -377,8 +299,6 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
     WNDCLASS wc;
     HWND hWnd;
     MSG msg;
-    static char szClass[] = "Win31RainbowStarfield";
-    static char szTitle[] = "Rainbow Circles & Starfield";
 
     if (!hPrev) {
         wc.style = CS_HREDRAW | CS_VREDRAW;
@@ -390,18 +310,18 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
         wc.hCursor = LoadCursor(NULL, IDC_ARROW);
         wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
         wc.lpszMenuName = NULL;
-        wc.lpszClassName = szClass;
+        wc.lpszClassName = "DreamHiClass";
         if (!RegisterClass(&wc)) {
             return 0;
         }
     }
 
     hWnd = CreateWindow(
-        szClass,
-        szTitle,
+        "DreamHiClass",
+        "DREAM.EXE - Hi!",
         WS_OVERLAPPEDWINDOW,
-        100,
-        80,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
         380,
         260,
         NULL,
@@ -422,5 +342,5 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
         DispatchMessage(&msg);
     }
 
-    return (int)msg.wParam;
+    return msg.wParam;
 }
