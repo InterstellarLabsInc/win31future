@@ -9,7 +9,7 @@
  * Pure ANSI C89 / Microsoft C 6.0 (-c -G2sw -W2 -AM -Oas -Zp).
  * Connects directly from Windows 3.1 to:
  *   https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent
- * over NE2000 + net92 raw TCP + native TLS 1.3 (X25519 + ChaCha20-Poly1305, no-CA-verify).
+ * over NE2000 + net92 raw TCP + native TLS 1.3 (X25519 + ChaCha20-Poly1305 + X.509 v3).
  * Reads GEMINI_API_KEY from the Win16 DOS environment block via GetDOSEnvironment()
  * or from an in-memory masked ES_PASSWORD dialog. Never writes or logs the API key.
  */
@@ -65,6 +65,8 @@ static int       g_waiting = 0;
 static int       g_online = 0;
 static int       g_net_ready = 0;
 static int       g_tls_used = 0;
+static int       g_x509_ok = 0;
+static int       g_roots_loaded = 0;
 static int       g_last_http = 0;
 static unsigned long g_last_bytes = 0;
 static int       g_auto_mode = 0;
@@ -232,11 +234,12 @@ static void write_status_log(const char *event_name, const char FAR *detail) {
         return;
     }
     klen = lstrlen(g_api_key);
-    wsprintf(line, "EVENT=%s\r\nKEY=%s (len=%d)\r\nTLS=%s\r\nHTTP=%d\r\nBYTES=%lu\r\nSTATUS=%s\r\n",
+    wsprintf(line, "EVENT=%s\r\nKEY=%s (len=%d)\r\nTLS=%s\r\nX.509=%s\r\nHTTP=%d\r\nBYTES=%lu\r\nSTATUS=%s\r\n",
              (LPSTR)event_name,
              (LPSTR)(klen > 0 ? "SET" : "MISSING"),
              klen,
-             (LPSTR)(g_tls_used ? "TLS 1.3 X25519+ChaCha20 (no-CA-verify)" : "NONE"),
+             (LPSTR)(g_tls_used ? (g_x509_ok ? "TLS 1.3 X25519+ChaCha20 | X.509 OK" : "TLS 1.3 X25519+ChaCha20 (no-CA-verify)") : "NONE"),
+             (LPSTR)(g_x509_ok ? "OK" : (g_tls_used ? "FAIL" : "NONE")),
              g_last_http,
              g_last_bytes,
              (LPSTR)g_status);
@@ -317,6 +320,8 @@ static void init_welcome_text(void) {
     far_append_cstr(lpDisp, &pos, GEM_DISP_CAP,
         "Endpoint: https://" GEM_HOST GEM_PATH "\r\n");
     far_append_cstr(lpDisp, &pos, GEM_DISP_CAP,
+        g_roots_loaded > 0 ?
+        "Transport: NE2000 -> TCP:443 -> TLS 1.3 X25519+ChaCha20 | X.509 OK\r\n" :
         "Transport: NE2000 -> TCP:443 -> TLS 1.3 X25519+ChaCha20 (no-CA-verify)\r\n");
     if (lstrlen(g_api_key) > 0) {
         far_append_cstr(lpDisp, &pos, GEM_DISP_CAP, "Auth: ");
@@ -870,6 +875,7 @@ static void do_gemini_direct(const char *prompt_text) {
     g_waiting = 1;
     g_online = 0;
     g_tls_used = 0;
+    g_x509_ok = 0;
     g_last_http = 0;
     g_last_bytes = 0;
     tls = NULL;
@@ -928,6 +934,7 @@ static void do_gemini_direct(const char *prompt_text) {
         return;
     }
     g_tls_used = 1;
+    g_x509_ok = tls92_cert_verified(tls);
 
     lpReq = (char FAR *)GlobalLock(g_hReq);
     lpRaw = (char FAR *)GlobalLock(g_hRaw);
@@ -1158,7 +1165,11 @@ static void do_gemini_direct(const char *prompt_text) {
     }
 
     scrub_key_in_far(lpDisp, GEM_DISP_CAP);
-    wsprintf(msg_buf, "TLS 1.3 X25519+ChaCha20 (no-CA-verify) | HTTP %d | direct " GEM_HOST, st);
+    if (g_x509_ok) {
+        wsprintf(msg_buf, "TLS 1.3 X25519+ChaCha20 | X.509 OK | HTTP %d | direct " GEM_HOST, st);
+    } else {
+        wsprintf(msg_buf, "TLS 1.3 X25519+ChaCha20 (no-CA-verify) | HTTP %d | direct " GEM_HOST, st);
+    }
     set_status(msg_buf);
     set_out_far(lpDisp);
     if (g_auto_mode) {
@@ -1638,6 +1649,10 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     (void)hPrev;
 
     g_hInst = hInst;
+    g_roots_loaded = tls92_load_win16_roots(hInst);
+    if (g_roots_loaded < 0) {
+        g_roots_loaded = 0;
+    }
     g_auto_cmd[0] = 0;
     if (lpCmd && lpCmd[0]) {
         lstrcpyn(g_auto_cmd, lpCmd, sizeof(g_auto_cmd));

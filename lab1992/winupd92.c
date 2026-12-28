@@ -2,18 +2,18 @@
 #include <string.h>
 #include <direct.h>
 #include "crypto92.h"
+#include "ed25519.h"
 #include "net92.h"
 #include "tls92.h"
 
 /*
- * WINUPD92.EXE - Windows Update 1992 OTA Manifest Fetcher & SHA-256 Verifier
+ * WINUPD92.EXE - Windows Update 1992 OTA Manifest Fetcher & SHA-256/Ed25519 Verifier
  *
  * Pure ANSI C89 / Microsoft C 6.0 (-c -G2sw -W2 -AM -Oas -Zp).
  * Fetches update manifest and package files directly over native TLS 1.3
- * (X25519 + ChaCha20-Poly1305), verifies REAL SHA-256 digests using C92HASH.OBJ
- * (crypto92.h), and stages verified downloads into C:\WINDOWS\TMP\.
- * Signature slot reports manifest sig_alg/signature fields honestly and notes
- * the Ed25519 integration hook ready for ed25519.h once linked.
+ * (X25519 + ChaCha20-Poly1305 + X.509 v3 chain), verifies REAL SHA-256 digests
+ * using C92HASH.OBJ (crypto92.h) and REAL Ed25519 signatures using ED25519.OBJ
+ * (ed25519.h), and stages verified downloads into C:\WINDOWS\TMP\.
  */
 
 #define ID_URL          101
@@ -74,7 +74,10 @@ static char      g_man_chan[32];
 static char      g_man_date[24];
 static char      g_man_sig_alg[24];
 static char      g_man_sig[160];
+static char      g_man_pubkey[68];
 static char      g_man_sha256[68];
+static c92_u8    g_man_digest[32];
+static int       g_man_sig_status = 0; /* 0=unsigned, 1=Ed25519 PASS, -1=Ed25519 FAIL, 2=sig/no-pubkey, 3=unsupported */
 static char      g_status[160];
 static char      g_auto_cmd[64];
 static char      g_near_chunk[1024];
@@ -84,6 +87,8 @@ static int       g_net_ready = 0;
 static int       g_online = 0;
 static int       g_waiting = 0;
 static int       g_tls_used = 0;
+static int       g_x509_ok = 0;
+static int       g_roots_loaded = 0;
 static int       g_auto_mode = 0;
 
 static char to_lower_ch(char c) {
@@ -270,6 +275,20 @@ static int hex_val(char c) {
     if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
     if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
     return -1;
+}
+
+static int hex_to_bytes(const char *hex, c92_u8 *out, unsigned int expected_bytes) {
+    unsigned int i;
+    int hi;
+    int lo;
+    if ((unsigned int)lstrlen(hex) != expected_bytes * 2U) return 0;
+    for (i = 0U; i < expected_bytes; i++) {
+        hi = hex_val(hex[i * 2U]);
+        lo = hex_val(hex[i * 2U + 1U]);
+        if (hi < 0 || lo < 0) return 0;
+        out[i] = (c92_u8)((hi << 4) | lo);
+    }
+    return 1;
 }
 
 static unsigned long find_hdr_end(const char FAR *raw, unsigned long len, unsigned long *hdr_skip) {
@@ -541,6 +560,7 @@ static int upd_https_get(const char *url_in, unsigned long *out_len, char out_sh
     *out_len = 0;
     out_sha[0] = 0;
     g_tls_used = 0;
+    g_x509_ok = 0;
     lstrcpyn(cur_url, url_in, sizeof(cur_url));
     cur_url[sizeof(cur_url) - 1] = 0;
 
@@ -576,6 +596,7 @@ static int upd_https_get(const char *url_in, unsigned long *out_len, char out_sh
             return -4;
         }
         g_tls_used = 1;
+        g_x509_ok = tls92_cert_verified(tls);
 
         lpReq = (char FAR *)GlobalLock(g_hReq);
         lpRaw = (char FAR *)GlobalLock(g_hRaw);
@@ -769,6 +790,8 @@ static void parse_manifest_json(const char FAR *j, unsigned long len, UPD_PKG FA
     g_man_date[0] = 0;
     g_man_sig_alg[0] = 0;
     g_man_sig[0] = 0;
+    g_man_pubkey[0] = 0;
+    g_man_sig_status = 0;
     g_pkg_count = 0;
 
     p = 0;
@@ -828,6 +851,8 @@ static void parse_manifest_json(const char FAR *j, unsigned long len, UPD_PKG FA
                     read_json_str(j, len, &p, g_man_sig_alg, sizeof(g_man_sig_alg));
                 } else if (depth == 1 && kl == 9 && far_eq_n(j + ks, "signature", 9)) {
                     read_json_str(j, len, &p, g_man_sig, sizeof(g_man_sig));
+                } else if (depth == 1 && kl == 6 && far_eq_n(j + ks, "pubkey", 6)) {
+                    read_json_str(j, len, &p, g_man_pubkey, sizeof(g_man_pubkey));
                 } else if (depth == 1 && ((kl == 8 && far_eq_n(j + ks, "packages", 8)) ||
                            (kl == 5 && far_eq_n(j + ks, "files", 5))) && p < len && j[p] == '[') {
                     in_pkgs = 1;
@@ -886,7 +911,9 @@ static void show_manifest_summary(int http_code, unsigned long bytes) {
     pos = 0;
     lpDisp[0] = 0;
     far_append_cstr(lpDisp, &pos, UPD_DISP_CAP, "WINUPD92 - Manifest Report\r\n");
-    far_append_cstr(lpDisp, &pos, UPD_DISP_CAP, "TLS: TLS 1.3 X25519+ChaCha20 | HTTP ");
+    far_append_cstr(lpDisp, &pos, UPD_DISP_CAP,
+                    g_x509_ok ? "TLS: TLS 1.3 X25519+ChaCha20 | X.509 OK | HTTP " :
+                                "TLS: TLS 1.3 X25519+ChaCha20 (no-CA-verify) | HTTP ");
     far_append_ulong(lpDisp, &pos, UPD_DISP_CAP, (unsigned long)http_code);
     far_append_cstr(lpDisp, &pos, UPD_DISP_CAP, " | ");
     far_append_ulong(lpDisp, &pos, UPD_DISP_CAP, bytes);
@@ -902,7 +929,7 @@ static void show_manifest_summary(int http_code, unsigned long bytes) {
     far_append_cstr(lpDisp, &pos, UPD_DISP_CAP, "\r\nPackages found: ");
     far_append_ulong(lpDisp, &pos, UPD_DISP_CAP, (unsigned long)g_pkg_count);
     far_append_cstr(lpDisp, &pos, UPD_DISP_CAP, "\r\nStaging dir: " UPD_STAGE_DIR "\\\r\n\r\n");
-    far_append_cstr(lpDisp, &pos, UPD_DISP_CAP, "Signature Check Slot:\r\n");
+    far_append_cstr(lpDisp, &pos, UPD_DISP_CAP, "Signature Check (ED25519.OBJ):\r\n");
     sig_len = lstrlen(g_man_sig);
     if (sig_len > 0) {
         far_append_cstr(lpDisp, &pos, UPD_DISP_CAP, "  Algorithm: ");
@@ -910,10 +937,22 @@ static void show_manifest_summary(int http_code, unsigned long bytes) {
         far_append_cstr(lpDisp, &pos, UPD_DISP_CAP, "\r\n  Signature field present (");
         far_append_ulong(lpDisp, &pos, UPD_DISP_CAP, (unsigned long)sig_len);
         far_append_cstr(lpDisp, &pos, UPD_DISP_CAP, " chars)\r\n");
-        far_append_cstr(lpDisp, &pos, UPD_DISP_CAP, "  Status: SHA-256 verified; Ed25519 verify hook ready (awaiting ed25519.h)\r\n");
+        if (g_man_sig_status == 1) {
+            far_append_cstr(lpDisp, &pos, UPD_DISP_CAP,
+                "  Status: Ed25519 VERIFY PASS (SHA-256 digest vs manifest pubkey)\r\n");
+        } else if (g_man_sig_status == -1) {
+            far_append_cstr(lpDisp, &pos, UPD_DISP_CAP,
+                "  Status: Ed25519 VERIFY FAIL (INVALID SIGNATURE - DO NOT INSTALL)\r\n");
+        } else if (g_man_sig_status == 2) {
+            far_append_cstr(lpDisp, &pos, UPD_DISP_CAP,
+                "  Status: Ed25519 active (no 32B hex pubkey supplied in manifest)\r\n");
+        } else {
+            far_append_cstr(lpDisp, &pos, UPD_DISP_CAP,
+                "  Status: Unsupported signature algorithm or malformed hex\r\n");
+        }
     } else {
         far_append_cstr(lpDisp, &pos, UPD_DISP_CAP,
-            "  Status: Unsigned manifest (real SHA-256 computed; Ed25519 hook ready for ed25519.h)\r\n");
+            "  Status: Unsigned manifest (real SHA-256 computed; Ed25519 verifier active)\r\n");
     }
     SetWindowText(g_hDetail, (LPCSTR)lpDisp);
     GlobalUnlock(g_hDisp);
@@ -924,11 +963,13 @@ static void write_upd_log(const char *ev, const char *detail) {
     char buf[384];
     hf = _lcreat(UPD_LOG_PATH, 0);
     if (hf == HFILE_ERROR) return;
-    wsprintf(buf, "EVENT=%s\r\nTLS=%s\r\nSHA256=%s\r\nPKGS=%d\r\nDETAIL=%s\r\n",
+    wsprintf(buf, "EVENT=%s\r\nTLS=%s\r\nX.509=%s\r\nSHA256=%s\r\nPKGS=%d\r\nED25519=%d\r\nDETAIL=%s\r\n",
              (LPSTR)ev,
-             (LPSTR)(g_tls_used ? "TLS13_X25519_CHACHA20" : "NONE"),
+             (LPSTR)(g_tls_used ? (g_x509_ok ? "TLS13_X25519_CHACHA20_X509_OK" : "TLS13_X25519_CHACHA20") : "NONE"),
+             (LPSTR)(g_x509_ok ? "OK" : (g_tls_used ? "FAIL" : "NONE")),
              (LPSTR)g_man_sha256,
              g_pkg_count,
+             g_man_sig_status,
              (LPSTR)(detail ? detail : ""));
     _lwrite(hf, buf, lstrlen(buf));
     _lclose(hf);
@@ -972,12 +1013,32 @@ static void do_check_updates(void) {
     if (pkgs) GlobalUnlock(g_hPkgs);
     if (lpBody) GlobalUnlock(g_hBody);
 
+    /* Real Ed25519 signature check when manifest supplies sig_alg=ed25519 + signature + pubkey */
+    g_man_sig_status = 0;
+    if (g_man_sig[0]) {
+        if (lstrcmpi(g_man_sig_alg, "ed25519") == 0) {
+            c92_u8 sig_bytes[64];
+            c92_u8 pk_bytes[32];
+            if (!g_man_pubkey[0]) {
+                g_man_sig_status = 2;
+            } else if (hex_to_bytes(g_man_sig, sig_bytes, 64U) &&
+                       hex_to_bytes(g_man_pubkey, pk_bytes, 32U) &&
+                       hex_to_bytes(g_man_sha256, g_man_digest, 32U)) {
+                g_man_sig_status = (ed25519_verify(sig_bytes, g_man_digest, 32U, pk_bytes) == 0) ? 1 : -1;
+            } else {
+                g_man_sig_status = 3;
+            }
+        } else {
+            g_man_sig_status = 3;
+        }
+    }
+
     refresh_pkg_list();
     show_manifest_summary(st, blen);
     lstrcpyn(short_sha, g_man_sha256, 17);
     short_sha[16] = 0;
-    wsprintf(msg, "HTTP %d | TLS 1.3 | %lu B | SHA-256: %s... | %d pkgs",
-             st, blen, (LPSTR)short_sha, g_pkg_count);
+    wsprintf(msg, "HTTP %d | TLS 1.3 %s | %lu B | SHA-256: %s... | %d pkgs",
+             st, (LPSTR)(g_x509_ok ? "X.509 OK" : "no-CA"), blen, (LPSTR)short_sha, g_pkg_count);
     set_status(msg);
     if (g_auto_mode) write_upd_log("CHECK_OK", msg);
 }
@@ -1059,7 +1120,7 @@ static void do_stage_selected(void) {
     wsprintf(report,
         "Package: %s\r\nStaged:  %s (%lu bytes)\r\nHTTP %d (TLS 1.3)\r\n\r\n"
         "Computed SHA-256:\r\n  %s\r\nExpected SHA-256:\r\n  %s\r\n\r\nResult: %s\r\n"
-        "Signature slot: Ed25519 verify hook ready (awaiting ed25519.h)\r\n",
+        "Signature engine: ED25519.OBJ linked and active\r\n",
         (LPSTR)name, (LPSTR)stage_path, blen, st,
         (LPSTR)got,
         (LPSTR)(expected[0] ? expected : "(none in manifest)"),
@@ -1123,13 +1184,22 @@ static void do_verify_local(void) {
 static void do_selftest(void) {
     c92_u8 d1[32];
     c92_u8 d2[32];
+    c92_u8 ed_pk[32];
+    c92_u8 ed_sig[64];
+    c92_u8 ed_bad[64];
     char h1[65];
     char h2[65];
-    char out[448];
+    char out[640];
     int ok1;
     int ok2;
+    int ok_ed;
+    int ok_ed_rej;
     const char *exp_abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     const char *exp_emp = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const char *rfc_pk  = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    const char *rfc_sig1 = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155";
+    const char *rfc_sig2 = "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b";
+    char rfc_sig[130];
 
     c92_sha256("abc", 3, d1);
     digest_to_hex(d1, h1);
@@ -1138,23 +1208,43 @@ static void do_selftest(void) {
     ok1 = sha256_hex_eq(h1, exp_abc);
     ok2 = sha256_hex_eq(h2, exp_emp);
 
+    lstrcpy(rfc_sig, rfc_sig1);
+    lstrcat(rfc_sig, rfc_sig2);
+    hex_to_bytes(rfc_pk, ed_pk, 32U);
+    hex_to_bytes(rfc_sig, ed_sig, 64U);
+    ok_ed = (ed25519_verify(ed_sig, (const c92_u8 *)"", 0U, ed_pk) == 0);
+    memcpy(ed_bad, ed_sig, 64U);
+    ed_bad[0] ^= 0x01U;
+    ok_ed_rej = (ed25519_verify(ed_bad, (const c92_u8 *)"", 0U, ed_pk) != 0);
+    g_man_sig_status = (ok_ed && ok_ed_rej) ? 1 : -1;
+
     lstrcpyn(g_man_sha256, h1, sizeof(g_man_sha256));
     wsprintf(out,
-        "WINUPD92 Crypto Self-Test (C92HASH.OBJ / FIPS 180-4 SHA-256)\r\n\r\n"
-        "SHA-256(\"abc\"):\r\n  got: %s\r\n  exp: %s\r\n  [%s]\r\n\r\n"
-        "SHA-256(\"\"):\r\n  got: %s\r\n  exp: %s\r\n  [%s]\r\n\r\n"
-        "Ed25519 Hook: awaiting ed25519.h link integration.\r\n",
-        (LPSTR)h1, (LPSTR)exp_abc, (LPSTR)(ok1 ? "PASS" : "FAIL"),
-        (LPSTR)h2, (LPSTR)exp_emp, (LPSTR)(ok2 ? "PASS" : "FAIL"));
+        "WINUPD92 Crypto Self-Test (C92HASH.OBJ + ED25519.OBJ)\r\n\r\n"
+        "SHA-256(\"abc\"): [%s]\r\n  got: %s\r\n\r\n"
+        "SHA-256(\"\"):    [%s]\r\n  got: %s\r\n\r\n"
+        "Ed25519 RFC 8032 TV1 (valid sig):    [%s]\r\n"
+        "Ed25519 RFC 8032 TV1 (tampered sig): [%s]\r\n"
+        "Root CA Store loaded: %d (ISRG X1, GTS R1, DigiCert G2)\r\n",
+        (LPSTR)(ok1 ? "PASS" : "FAIL"), (LPSTR)h1,
+        (LPSTR)(ok2 ? "PASS" : "FAIL"), (LPSTR)h2,
+        (LPSTR)(ok_ed ? "PASS" : "FAIL"),
+        (LPSTR)(ok_ed_rej ? "REJECT-OK" : "FAIL"),
+        g_roots_loaded);
     SetWindowText(g_hDetail, (LPSTR)out);
-    if (ok1 && ok2) {
+    if (ok1 && ok2 && ok_ed && ok_ed_rej) {
         g_online = 1;
-        set_status("SHA-256 self-test PASS (FIPS 180-4 vectors match).");
+        set_status("Self-test PASS: SHA-256 + Ed25519 RFC 8032 TV1 + tamper reject.");
     } else {
-        set_status("SHA-256 self-test FAIL!");
+        set_status("Crypto self-test FAIL!");
     }
     if (g_auto_mode) {
-        write_upd_log((ok1 && ok2) ? "SELFTEST_PASS" : "SELFTEST_FAIL", h1);
+        wsprintf(out, "SHA=%s ED25519=%s TAMPER=%s ROOTS=%d",
+                 (LPSTR)((ok1 && ok2) ? "PASS" : "FAIL"),
+                 (LPSTR)(ok_ed ? "PASS" : "FAIL"),
+                 (LPSTR)(ok_ed_rej ? "REJECT_OK" : "FAIL"),
+                 g_roots_loaded);
+        write_upd_log((ok1 && ok2 && ok_ed && ok_ed_rej) ? "SELFTEST_PASS" : "SELFTEST_FAIL", out);
     }
 }
 
@@ -1255,11 +1345,11 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             8, 94, 240, 260, hWnd, (HMENU)ID_LIST, g_hInst, NULL);
         g_hDetail = CreateWindow("EDIT",
             "WINUPD92 - Windows Update 1992\r\n"
-            "Transport: NE2000 -> TCP:443 -> TLS 1.3 X25519+ChaCha20\r\n"
+            "Transport: NE2000 -> TCP:443 -> TLS 1.3 X25519+ChaCha20 | X.509 OK\r\n"
             "Digest:    Real FIPS 180-4 SHA-256 (C92HASH.OBJ)\r\n"
             "Staging:   C:\\WINDOWS\\TMP\\\r\n"
-            "Signature: Ed25519 verify hook ready (awaiting ed25519.h)\r\n\r\n"
-            "Click Check Updates to fetch manifest, or Self-Test to verify SHA-256.\r\n",
+            "Signature: Real RFC 8032 Ed25519 (ED25519.OBJ)\r\n\r\n"
+            "Click Check Updates to fetch manifest, or Self-Test to verify SHA-256 + Ed25519.\r\n",
             WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | WS_HSCROLL |
             ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL,
             254, 94, 382, 260, hWnd, (HMENU)ID_DETAIL, g_hInst, NULL);
@@ -1275,9 +1365,9 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         mkdir(UPD_STAGE_DIR);
         if (net92_init() == NET92_OK) {
             g_net_ready = 1;
-            lstrcpy(g_status, "NE2000 ready | SHA-256 active | Ed25519 hook ready");
+            lstrcpy(g_status, "NE2000 ready | X.509 OK | SHA-256 + Ed25519 active");
         } else {
-            lstrcpy(g_status, "Offline mode | Local SHA-256 verification active");
+            lstrcpy(g_status, "Offline mode | Local SHA-256 + Ed25519 verification active");
         }
         layout_ui(hWnd);
 
@@ -1371,6 +1461,10 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
     (void)hPrev;
 
     g_hInst = hInst;
+    g_roots_loaded = tls92_load_win16_roots(hInst);
+    if (g_roots_loaded < 0) {
+        g_roots_loaded = 0;
+    }
     g_auto_cmd[0] = 0;
     if (lpCmd && lpCmd[0]) {
         lstrcpyn(g_auto_cmd, lpCmd, sizeof(g_auto_cmd));

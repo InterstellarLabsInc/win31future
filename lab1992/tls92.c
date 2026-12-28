@@ -14,10 +14,11 @@
  *     chunking (>16000B split across records), NewSessionTicket ignore,
  *     KeyUpdate (RFC 8446 sec 4.6.3), Alert/close_notify/clean EOF handling.
  *
- * Honest v1 security note:
- *   X25519 + ChaCha20-Poly1305 + Finished HMAC-SHA256 are strictly verified.
- *   Full X.509 CA chain validation and CertificateVerify signature checks
- *   are not yet bundled in v1 Win16.
+ * Security:
+ *   X25519 + ChaCha20-Poly1305 + Finished HMAC-SHA256 + X.509 v3 chain
+ *   validation (SAN/wildcard, validity, CA constraints) + CertificateVerify
+ *   proof-of-possession signature verification are all enforced when roots
+ *   are loaded (or tls92_set_verify(1) is active).
  *
  * Portability:
  *   Pure ANSI C89, zero 64-bit integer types, zero C99 features.
@@ -34,6 +35,8 @@
 
 #include <string.h>
 #include "crypto92.h"
+#include "ed25519.h"
+#include "x509_92.h"
 #include "tls92.h"
 
 #if defined(_MSC_VER) && defined(M_I86)
@@ -70,6 +73,21 @@
 #define TLS92_MAX_CCS         4
 #define TLS92_MAX_EMPTY_RECS  16
 
+/* X.509 certificate store & handshake capture limits (stored in far memory) */
+#define TLS92_MAX_ROOTS       8
+#define TLS92_MAX_CERTS       6
+#define TLS92_CERT_BUF_SIZE   16384U
+#define TLS92_CV_BUF_SIZE     520U
+#define TLS92_CAPTURE_SIZE    (TLS92_CERT_BUF_SIZE + TLS92_CV_BUF_SIZE)
+
+/* TLS 1.3 SignatureScheme identifiers (RFC 8446 sec 4.2.3) */
+#define TLS92_SIG_ECDSA_P256_SHA256 0x0403U
+#define TLS92_SIG_ECDSA_P384_SHA384 0x0503U
+#define TLS92_SIG_RSA_PSS_SHA256    0x0804U
+#define TLS92_SIG_RSA_PSS_SHA384    0x0805U
+#define TLS92_SIG_RSA_PSS_SHA512    0x0806U
+#define TLS92_SIG_ED25519           0x0807U
+
 /* Handshake state machine for server encrypted flight */
 #define ST_EXPECT_EE          0
 #define ST_EXPECT_CERT        1
@@ -89,6 +107,7 @@ struct TLS92_CTX {
     int           peer_closed;
     int           io_error;
     int           cipher_id;
+    int           cert_verified;
     int           hs_keys_ready;
     int           app_keys_ready;
     int           need_key_update;
@@ -126,7 +145,15 @@ static char g_tls_last_err[TLS92_ERR_CAP] = "ok";
 #if TLS92_WIN16
 static unsigned char g_tls_rec_buf[TLS92_REC_BUF_SIZE];
 static int           g_tls_rec_in_use = 0;
+static HGLOBAL       g_roots_hmem = (HGLOBAL)0;
+#else
+static c92_u8       *g_roots_buf = NULL;
 #endif
+static unsigned int  g_roots_total = 0U;
+static unsigned int  g_root_off[TLS92_MAX_ROOTS];
+static unsigned int  g_root_len[TLS92_MAX_ROOTS];
+static int           g_root_count = 0;
+static int           g_verify_mode = -1; /* -1=auto when roots loaded, 0=off, 1=on */
 
 /* RFC 8446 sec 4.1.3 HelloRetryRequest sentinel random */
 static const c92_u8 TLS92_HRR_RANDOM[32] = {
@@ -341,6 +368,715 @@ static void tls_derive_key_iv(const c92_u8 secret[32], c92_u8 key[32], c92_u8 iv
 {
     c92_hkdf_expand_label(secret, "key", NULL, 0, key, 32);
     c92_hkdf_expand_label(secret, "iv",  NULL, 0, iv,  12);
+}
+
+/* ---------- X.509 Root Store & Certificate Capture Helpers ---------- */
+
+static void tls_far_copy(unsigned char TLS92_FAR *dst,
+                         const unsigned char TLS92_FAR *src,
+                         unsigned int len)
+{
+    unsigned int i;
+    for (i = 0U; i < len; i++) {
+        dst[i] = src[i];
+    }
+}
+
+static unsigned int tls_der_total_len(const unsigned char TLS92_FAR *p,
+                                      unsigned long max_len)
+{
+    unsigned int l;
+
+    if (p == NULL || max_len < 4UL || p[0] != 0x30U) {
+        return 0U;
+    }
+    if (p[1] == 0x82U) {
+        l = 4U + (((unsigned int)p[2] << 8) | (unsigned int)p[3]);
+    } else if (p[1] == 0x81U) {
+        l = 3U + (unsigned int)p[2];
+    } else if ((p[1] & 0x80U) == 0U) {
+        l = 2U + (unsigned int)p[1];
+    } else {
+        return 0U;
+    }
+    return ((unsigned long)l <= max_len) ? l : 0U;
+}
+
+static void tls_free_roots(void)
+{
+#if TLS92_WIN16
+    if (g_roots_hmem != (HGLOBAL)0) {
+        GlobalFree(g_roots_hmem);
+        g_roots_hmem = (HGLOBAL)0;
+    }
+#else
+    if (g_roots_buf != NULL) {
+        free(g_roots_buf);
+        g_roots_buf = NULL;
+    }
+#endif
+    g_roots_total = 0U;
+    g_root_count = 0;
+}
+
+static const unsigned char TLS92_FAR *tls_lock_roots(void)
+{
+#if TLS92_WIN16
+    if (g_roots_hmem == (HGLOBAL)0) {
+        return NULL;
+    }
+    return (const unsigned char TLS92_FAR *)GlobalLock(g_roots_hmem);
+#else
+    return g_roots_buf;
+#endif
+}
+
+static void tls_unlock_roots(void)
+{
+#if TLS92_WIN16
+    if (g_roots_hmem != (HGLOBAL)0) {
+        GlobalUnlock(g_roots_hmem);
+    }
+#endif
+}
+
+int tls92_set_roots(const unsigned char TLS92_FAR * const *ders,
+                    const unsigned int *lens,
+                    int count)
+{
+    unsigned long total;
+    unsigned int dlen[TLS92_MAX_ROOTS];
+    unsigned int off;
+    unsigned char TLS92_FAR *dst;
+    int i;
+
+    if (count < 0 || count > TLS92_MAX_ROOTS) {
+        tls_set_err(NULL, "invalid root CA count");
+        return TLS92_ERR_PARAM;
+    }
+    if (count == 0) {
+        tls_free_roots();
+        return 0;
+    }
+    if (ders == NULL || lens == NULL) {
+        tls_set_err(NULL, "NULL root CA array");
+        return TLS92_ERR_PARAM;
+    }
+
+    total = 0UL;
+    for (i = 0; i < count; i++) {
+        if (ders[i] == NULL || lens[i] < 4U) {
+            tls_set_err(NULL, "invalid root CA DER entry");
+            return TLS92_ERR_PARAM;
+        }
+        dlen[i] = tls_der_total_len(ders[i], (unsigned long)lens[i]);
+        if (dlen[i] == 0U) {
+            tls_set_err(NULL, "malformed root CA DER length");
+            return TLS92_ERR_PARAM;
+        }
+        total += (unsigned long)dlen[i];
+        if (total > 32768UL) {
+            tls_set_err(NULL, "root CA store exceeds 32 KB");
+            return TLS92_ERR_MEM;
+        }
+    }
+
+    tls_free_roots();
+#if TLS92_WIN16
+    g_roots_hmem = GlobalAlloc(GMEM_MOVEABLE, (DWORD)total);
+    if (g_roots_hmem == (HGLOBAL)0) {
+        tls_set_err(NULL, "GlobalAlloc failed for root CA store");
+        return TLS92_ERR_MEM;
+    }
+    dst = (unsigned char TLS92_FAR *)GlobalLock(g_roots_hmem);
+    if (dst == NULL) {
+        tls_free_roots();
+        tls_set_err(NULL, "GlobalLock failed for root CA store");
+        return TLS92_ERR_MEM;
+    }
+#else
+    g_roots_buf = (c92_u8 *)malloc((size_t)total);
+    if (g_roots_buf == NULL) {
+        tls_set_err(NULL, "malloc failed for root CA store");
+        return TLS92_ERR_MEM;
+    }
+    dst = g_roots_buf;
+#endif
+
+    off = 0U;
+    for (i = 0; i < count; i++) {
+        tls_far_copy(dst + off, ders[i], dlen[i]);
+        g_root_off[i] = off;
+        g_root_len[i] = dlen[i];
+        off += dlen[i];
+    }
+    g_roots_total = off;
+    g_root_count = count;
+    tls_unlock_roots();
+    return count;
+}
+
+#if TLS92_WIN16
+int tls92_load_win16_roots(HINSTANCE hInst)
+{
+    static const int res_ids[3] = {
+        X509_RES_ISRG_X1,
+        X509_RES_GTS_R1,
+        X509_RES_DIGICERT_G2
+    };
+    HRSRC hRes[3];
+    HGLOBAL hData[3];
+    const unsigned char far *ptrs[3];
+    unsigned int lens[3];
+    int found;
+    int i;
+    int rc;
+
+    found = 0;
+    for (i = 0; i < 3; i++) {
+        hRes[i] = FindResource(hInst, MAKEINTRESOURCE(res_ids[i]), RT_RCDATA);
+        if (hRes[i] == (HRSRC)0) {
+            hData[i] = (HGLOBAL)0;
+            continue;
+        }
+        hData[i] = LoadResource(hInst, hRes[i]);
+        if (hData[i] == (HGLOBAL)0) {
+            continue;
+        }
+        ptrs[found] = (const unsigned char far *)LockResource(hData[i]);
+        if (ptrs[found] == NULL) {
+            FreeResource(hData[i]);
+            hData[i] = (HGLOBAL)0;
+            continue;
+        }
+        lens[found] = tls_der_total_len(ptrs[found], (unsigned long)SizeofResource(hInst, hRes[i]));
+        if (lens[found] == 0U) {
+            UnlockResource(hData[i]);
+            FreeResource(hData[i]);
+            hData[i] = (HGLOBAL)0;
+            continue;
+        }
+        found++;
+    }
+
+    if (found == 0) {
+        tls_set_err(NULL, "no RCDATA root CAs found in executable");
+        return TLS92_ERR_AUTH;
+    }
+
+    rc = tls92_set_roots(ptrs, lens, found);
+
+    for (i = 0; i < 3; i++) {
+        if (hData[i] != (HGLOBAL)0) {
+            UnlockResource(hData[i]);
+            FreeResource(hData[i]);
+        }
+    }
+    return rc;
+}
+#endif
+
+int tls92_set_verify(int enable)
+{
+    g_verify_mode = enable ? 1 : 0;
+    return TLS92_OK;
+}
+
+int tls92_cert_verified(TLS92_CTX *ctx)
+{
+    if (ctx == NULL) {
+        return 0;
+    }
+    return ctx->cert_verified ? 1 : 0;
+}
+
+typedef struct {
+#if TLS92_WIN16
+    HGLOBAL       hbuf;
+#endif
+    unsigned char TLS92_FAR *buf;
+    unsigned int  used;
+    unsigned int  cert_off[TLS92_MAX_CERTS];
+    unsigned int  cert_len[TLS92_MAX_CERTS];
+    int           cert_count;
+    int           overflow;
+    /* Streaming RFC 8446 Certificate message parser */
+    int           stage;
+    c92_u32       rem;
+    c92_u32       list_rem;
+    c92_u8        tmp[3];
+    unsigned int  tmp_pos;
+    /* CertificateVerify capture (stored at buf + TLS92_CERT_BUF_SIZE) */
+    c92_u8        cv_hash[32];
+    unsigned int  cv_len;
+    int           cv_overflow;
+} TLS92_CERT_CAP;
+
+static int tls_cap_alloc(TLS92_CERT_CAP *cap)
+{
+    tls_zero(cap, (unsigned int)sizeof(*cap));
+#if TLS92_WIN16
+    cap->hbuf = GlobalAlloc(GMEM_MOVEABLE, (DWORD)TLS92_CAPTURE_SIZE);
+    if (cap->hbuf == (HGLOBAL)0) {
+        return TLS92_ERR_MEM;
+    }
+    cap->buf = (unsigned char TLS92_FAR *)GlobalLock(cap->hbuf);
+    if (cap->buf == NULL) {
+        GlobalFree(cap->hbuf);
+        cap->hbuf = (HGLOBAL)0;
+        return TLS92_ERR_MEM;
+    }
+#else
+    cap->buf = (unsigned char *)calloc(1U, TLS92_CAPTURE_SIZE);
+    if (cap->buf == NULL) {
+        return TLS92_ERR_MEM;
+    }
+#endif
+    return TLS92_OK;
+}
+
+static void tls_cap_free(TLS92_CERT_CAP *cap)
+{
+#if TLS92_WIN16
+    if (cap->hbuf != (HGLOBAL)0) {
+        GlobalUnlock(cap->hbuf);
+        GlobalFree(cap->hbuf);
+        cap->hbuf = (HGLOBAL)0;
+    }
+    cap->buf = NULL;
+#else
+    if (cap->buf != NULL) {
+        free(cap->buf);
+        cap->buf = NULL;
+    }
+#endif
+}
+
+static void tls_cap_feed_cert(TLS92_CERT_CAP *cap, const c92_u8 *data, unsigned int len)
+{
+    unsigned int i;
+    c92_u8 b;
+
+    if (cap->buf == NULL || cap->overflow) {
+        return;
+    }
+    i = 0U;
+    while (i < len) {
+        if (cap->stage == 4) {
+            /* Bulk copy DER cert bytes */
+            unsigned int take;
+            take = len - i;
+            if ((c92_u32)take > cap->rem) {
+                take = (unsigned int)cap->rem;
+            }
+            if ((unsigned long)cap->used + (unsigned long)take > (unsigned long)TLS92_CERT_BUF_SIZE) {
+                cap->overflow = 1;
+                return;
+            }
+            tls_far_copy(cap->buf + cap->used, data + i, take);
+            cap->used += take;
+            i += take;
+            cap->rem -= (c92_u32)take;
+            cap->list_rem -= (c92_u32)take;
+            if (cap->rem == 0UL) {
+                cap->cert_count++;
+                cap->tmp_pos = 0U;
+                cap->stage = 5; /* ext_len (2B) */
+            }
+            continue;
+        }
+        if (cap->stage == 1 || cap->stage == 6) {
+            /* Skip certificate_request_context or CertificateEntry.extensions */
+            unsigned int take;
+            take = len - i;
+            if ((c92_u32)take > cap->rem) {
+                take = (unsigned int)cap->rem;
+            }
+            i += take;
+            cap->rem -= (c92_u32)take;
+            if (cap->stage == 6) {
+                cap->list_rem -= (c92_u32)take;
+            }
+            if (cap->rem == 0UL) {
+                if (cap->stage == 1) {
+                    cap->tmp_pos = 0U;
+                    cap->stage = 2; /* list_len (3B) */
+                } else {
+                    if (cap->list_rem == 0UL) {
+                        cap->stage = 7;
+                    } else {
+                        cap->tmp_pos = 0U;
+                        cap->stage = 3; /* next cert_len (3B) */
+                    }
+                }
+            }
+            continue;
+        }
+
+        b = data[i++];
+        if (cap->stage == 0) {
+            /* certificate_request_context length (1B) */
+            cap->rem = (c92_u32)b;
+            cap->tmp_pos = 0U;
+            cap->stage = (cap->rem == 0UL) ? 2 : 1;
+        } else if (cap->stage == 2) {
+            /* certificate_list length (3B) */
+            cap->tmp[cap->tmp_pos++] = b;
+            if (cap->tmp_pos == 3U) {
+                cap->list_rem = tls_get_u24(cap->tmp);
+                cap->tmp_pos = 0U;
+                cap->stage = (cap->list_rem == 0UL) ? 7 : 3;
+            }
+        } else if (cap->stage == 3) {
+            /* cert_data length (3B) */
+            if (cap->list_rem == 0UL) {
+                cap->overflow = 1;
+                return;
+            }
+            cap->list_rem--;
+            cap->tmp[cap->tmp_pos++] = b;
+            if (cap->tmp_pos == 3U) {
+                c92_u32 clen;
+                clen = tls_get_u24(cap->tmp);
+                if (clen == 0UL || clen > cap->list_rem || clen > (c92_u32)TLS92_CERT_BUF_SIZE) {
+                    cap->overflow = 1;
+                    return;
+                }
+                if (cap->cert_count >= TLS92_MAX_CERTS) {
+                    cap->overflow = 1;
+                    return;
+                }
+                if ((unsigned long)cap->used + (unsigned long)clen > (unsigned long)TLS92_CERT_BUF_SIZE) {
+                    cap->overflow = 1;
+                    return;
+                }
+                cap->cert_off[cap->cert_count] = cap->used;
+                cap->cert_len[cap->cert_count] = (unsigned int)clen;
+                cap->rem = clen;
+                cap->stage = 4;
+            }
+        } else if (cap->stage == 5) {
+            /* extensions length (2B) */
+            if (cap->list_rem == 0UL) {
+                cap->overflow = 1;
+                return;
+            }
+            cap->list_rem--;
+            cap->tmp[cap->tmp_pos++] = b;
+            if (cap->tmp_pos == 2U) {
+                cap->rem = (c92_u32)tls_get_u16(cap->tmp);
+                if (cap->rem > cap->list_rem) {
+                    cap->overflow = 1;
+                    return;
+                }
+                if (cap->rem == 0UL) {
+                    cap->stage = (cap->list_rem == 0UL) ? 7 : 3;
+                    cap->tmp_pos = 0U;
+                } else {
+                    cap->stage = 6;
+                }
+            }
+        } else {
+            /* Extra trailing bytes after list */
+            return;
+        }
+    }
+}
+
+static void tls_cap_feed_cv(TLS92_CERT_CAP *cap, const c92_u8 *data, unsigned int len)
+{
+    if (cap->buf == NULL || cap->cv_overflow) {
+        return;
+    }
+    if ((unsigned long)cap->cv_len + (unsigned long)len > (unsigned long)TLS92_CV_BUF_SIZE) {
+        cap->cv_overflow = 1;
+        return;
+    }
+    tls_far_copy(cap->buf + TLS92_CERT_BUF_SIZE + cap->cv_len, data, len);
+    cap->cv_len += len;
+}
+
+static int tls_check_ca(const X509_CERT *ca, unsigned int intermediates_below)
+{
+    if (!ca->has_basic_constraints || !ca->is_ca) {
+        return X509_ERR_CA;
+    }
+    if (ca->has_path_len && intermediates_below > (unsigned int)ca->path_len) {
+        return X509_ERR_CA;
+    }
+    if (ca->has_key_usage && (ca->key_usage & 0x04U) == 0U) {
+        return X509_ERR_KEY_USAGE;
+    }
+    return X509_OK;
+}
+
+static int tls_verify_cert_verify(TLS92_CTX *ctx,
+                                  const X509_CERT *leaf,
+                                  const TLS92_CERT_CAP *cap,
+                                  c92_u8 *cv_near)
+{
+    c92_u8 content[130];
+    c92_u8 digest[64];
+    c92_u16 alg;
+    unsigned int sig_len;
+    unsigned int i;
+    int rc;
+
+    if (cap->cv_overflow || cap->cv_len < 4U) {
+        tls_set_err(ctx, "TLS CertificateVerify missing or oversized");
+        return TLS92_ERR_AUTH;
+    }
+    tls_far_copy(cv_near, cap->buf + TLS92_CERT_BUF_SIZE, cap->cv_len);
+    alg = tls_get_u16(cv_near);
+    sig_len = (unsigned int)tls_get_u16(cv_near + 2);
+    if (4U + sig_len != cap->cv_len) {
+        tls_set_err(ctx, "TLS CertificateVerify length mismatch");
+        return TLS92_ERR_AUTH;
+    }
+
+    /* RFC 8446 sec 4.4.3 signed content (130 bytes) */
+    for (i = 0U; i < 64U; i++) {
+        content[i] = 0x20U;
+    }
+    memcpy(content + 64, "TLS 1.3, server CertificateVerify", 33U);
+    content[97] = 0x00U;
+    memcpy(content + 98, cap->cv_hash, 32U);
+
+    rc = X509_ERR_UNSUPPORTED;
+    if (alg == TLS92_SIG_ECDSA_P256_SHA256) {
+        if (leaf->key_type == X509_KEY_EC_P256) {
+            c92_sha256(content, 130U, digest);
+            rc = x509_ecdsa_verify(X509_KEY_EC_P256, leaf->ec_pt, leaf->ec_pt_len,
+                                   digest, 32U, cv_near + 4, sig_len);
+        }
+    } else if (alg == TLS92_SIG_ECDSA_P384_SHA384) {
+        if (leaf->key_type == X509_KEY_EC_P384) {
+            ed25519_sha384(content, 130U, digest);
+            rc = x509_ecdsa_verify(X509_KEY_EC_P384, leaf->ec_pt, leaf->ec_pt_len,
+                                   digest, 48U, cv_near + 4, sig_len);
+        }
+    } else if (alg == TLS92_SIG_RSA_PSS_SHA256) {
+        if (leaf->key_type == X509_KEY_RSA) {
+            c92_sha256(content, 130U, digest);
+            rc = x509_rsa_verify_pss(leaf->rsa_n, leaf->rsa_n_len,
+                                     leaf->rsa_e, leaf->rsa_e_len,
+                                     cv_near + 4, sig_len,
+                                     X509_HASH_SHA256, X509_HASH_SHA256, 32,
+                                     digest, 32U);
+        }
+    } else if (alg == TLS92_SIG_RSA_PSS_SHA384) {
+        if (leaf->key_type == X509_KEY_RSA) {
+            ed25519_sha384(content, 130U, digest);
+            rc = x509_rsa_verify_pss(leaf->rsa_n, leaf->rsa_n_len,
+                                     leaf->rsa_e, leaf->rsa_e_len,
+                                     cv_near + 4, sig_len,
+                                     X509_HASH_SHA384, X509_HASH_SHA384, 48,
+                                     digest, 48U);
+        }
+    } else if (alg == TLS92_SIG_RSA_PSS_SHA512) {
+        if (leaf->key_type == X509_KEY_RSA) {
+            ed25519_sha512(content, 130U, digest);
+            rc = x509_rsa_verify_pss(leaf->rsa_n, leaf->rsa_n_len,
+                                     leaf->rsa_e, leaf->rsa_e_len,
+                                     cv_near + 4, sig_len,
+                                     X509_HASH_SHA512, X509_HASH_SHA512, 64,
+                                     digest, 64U);
+        }
+    } else if (alg == TLS92_SIG_ED25519) {
+        if (leaf->key_type == X509_KEY_ED25519 && leaf->ec_pt_len == 32U && sig_len == 64U) {
+            rc = (ed25519_verify(cv_near + 4, content, 130U, leaf->ec_pt) == 0)
+                 ? X509_OK : X509_ERR_SIG_INVALID;
+        }
+    }
+
+    if (rc != X509_OK) {
+        tls_set_err(ctx, "TLS CertificateVerify signature invalid");
+        return TLS92_ERR_AUTH;
+    }
+    return TLS92_OK;
+}
+
+static int tls_verify_server_identity(TLS92_CTX *ctx,
+                                      const TLS92_CERT_CAP *cap,
+                                      const char *sni_host)
+{
+    const unsigned char TLS92_FAR *roots_ptr;
+    X509_TIME now;
+    X509_CERT cur;
+    X509_CERT cand;
+    unsigned int cur_len;
+    unsigned int cand_len;
+    unsigned int depth;
+    unsigned int max_depth;
+    int used_mask;
+    int i;
+    int rc;
+    int verified_root;
+    char msg[TLS92_ERR_CAP];
+    unsigned int mpos;
+
+    if (g_root_count <= 0) {
+        tls_set_err(ctx, "X.509 verification enabled but no root CAs loaded");
+        return TLS92_ERR_AUTH;
+    }
+    if (cap->buf == NULL || cap->overflow || cap->cert_count <= 0) {
+        tls_set_err(ctx, "X.509 certificate chain missing or too large");
+        return TLS92_ERR_AUTH;
+    }
+
+    rc = x509_get_now(&now);
+    if (rc != X509_OK) {
+        tls_set_err(ctx, "X.509 failed to read system UTC time");
+        return TLS92_ERR_AUTH;
+    }
+
+    /* Use ctx->rec_buf (already in DGROUP) as near scratch for cur + cand DER */
+    cur_len = cap->cert_len[0];
+    if (cur_len == 0U || cur_len > TLS92_REC_BUF_SIZE) {
+        tls_set_err(ctx, "X.509 leaf certificate exceeds buffer");
+        return TLS92_ERR_AUTH;
+    }
+    tls_far_copy(ctx->rec_buf, cap->buf + cap->cert_off[0], cur_len);
+
+    rc = x509_parse(ctx->rec_buf, cur_len, &cur);
+    if (rc != X509_OK) {
+        mpos = 0U;
+        msg[0] = '\0';
+        tls_append_str(msg, sizeof(msg), &mpos, "X.509 leaf parse: ");
+        tls_append_str(msg, sizeof(msg), &mpos, x509_strerror(rc));
+        tls_set_err(ctx, msg);
+        return TLS92_ERR_AUTH;
+    }
+
+    rc = x509_check_time(&cur, &now);
+    if (rc != X509_OK) {
+        mpos = 0U;
+        msg[0] = '\0';
+        tls_append_str(msg, sizeof(msg), &mpos, "X.509 leaf ");
+        tls_append_str(msg, sizeof(msg), &mpos, x509_strerror(rc));
+        tls_set_err(ctx, msg);
+        return TLS92_ERR_AUTH;
+    }
+
+    if (sni_host != NULL && sni_host[0] != '\0' && !tls_is_ipv4_literal(sni_host)) {
+        rc = x509_check_hostname(&cur, sni_host);
+        if (rc != X509_OK) {
+            tls_set_err(ctx, "X.509 hostname mismatch");
+            return TLS92_ERR_AUTH;
+        }
+    }
+
+    /* Verify TLS 1.3 CertificateVerify proof-of-possession using leaf pubkey */
+    if (cur_len + cap->cv_len > TLS92_REC_BUF_SIZE) {
+        tls_set_err(ctx, "TLS CertificateVerify exceeds scratch buffer");
+        return TLS92_ERR_AUTH;
+    }
+    rc = tls_verify_cert_verify(ctx, &cur, cap, ctx->rec_buf + cur_len);
+    if (rc != TLS92_OK) {
+        return rc;
+    }
+
+    roots_ptr = tls_lock_roots();
+    if (roots_ptr == NULL) {
+        tls_set_err(ctx, "X.509 root CA lock failed");
+        return TLS92_ERR_AUTH;
+    }
+
+    verified_root = 0;
+    used_mask = 1;
+    max_depth = (unsigned int)cap->cert_count;
+
+    for (depth = 0U; depth <= max_depth && !verified_root; depth++) {
+        /* 1. Direct DER match against trusted root */
+        for (i = 0; i < g_root_count; i++) {
+            cand_len = g_root_len[i];
+            if (cur.der_len == cand_len && (cur_len + cand_len <= TLS92_REC_BUF_SIZE)) {
+                tls_far_copy(ctx->rec_buf + cur_len, roots_ptr + g_root_off[i], cand_len);
+                if (memcmp(cur.der, ctx->rec_buf + cur_len, cur.der_len) == 0) {
+                    verified_root = 1;
+                    break;
+                }
+            }
+        }
+        if (verified_root) {
+            break;
+        }
+
+        /* 2. Signed directly by a trusted root */
+        for (i = 0; i < g_root_count; i++) {
+            cand_len = g_root_len[i];
+            if (cur_len + cand_len > TLS92_REC_BUF_SIZE) {
+                continue;
+            }
+            tls_far_copy(ctx->rec_buf + cur_len, roots_ptr + g_root_off[i], cand_len);
+            if (x509_parse(ctx->rec_buf + cur_len, cand_len, &cand) != X509_OK) {
+                continue;
+            }
+            if (cur.issuer_len != cand.subject_len ||
+                memcmp(cur.issuer, cand.subject, cur.issuer_len) != 0) {
+                continue;
+            }
+            if (x509_check_time(&cand, &now) != X509_OK) {
+                continue;
+            }
+            if (tls_check_ca(&cand, depth) != X509_OK) {
+                continue;
+            }
+            if (x509_verify_sig(&cur, &cand) == X509_OK) {
+                verified_root = 1;
+                break;
+            }
+        }
+        if (verified_root) {
+            break;
+        }
+
+        /* 3. Walk to matching intermediate certificate */
+        for (i = 1; i < cap->cert_count; i++) {
+            if ((used_mask & (1 << i)) != 0) {
+                continue;
+            }
+            cand_len = cap->cert_len[i];
+            if (cand_len == 0U || cur_len + cand_len > TLS92_REC_BUF_SIZE) {
+                continue;
+            }
+            tls_far_copy(ctx->rec_buf + cur_len, cap->buf + cap->cert_off[i], cand_len);
+            if (x509_parse(ctx->rec_buf + cur_len, cand_len, &cand) != X509_OK) {
+                continue;
+            }
+            if (cur.issuer_len != cand.subject_len ||
+                memcmp(cur.issuer, cand.subject, cur.issuer_len) != 0) {
+                continue;
+            }
+            if (x509_check_time(&cand, &now) != X509_OK) {
+                continue;
+            }
+            if (tls_check_ca(&cand, depth) != X509_OK) {
+                continue;
+            }
+            if (x509_verify_sig(&cur, &cand) == X509_OK) {
+                used_mask |= (1 << i);
+                memmove(ctx->rec_buf, ctx->rec_buf + cur_len, cand_len);
+                cur_len = cand_len;
+                if (x509_parse(ctx->rec_buf, cur_len, &cur) != X509_OK) {
+                    tls_unlock_roots();
+                    tls_set_err(ctx, "X.509 intermediate re-parse failed");
+                    return TLS92_ERR_AUTH;
+                }
+                break;
+            }
+        }
+        if (i == cap->cert_count) {
+            break;
+        }
+    }
+
+    tls_unlock_roots();
+    if (!verified_root) {
+        tls_set_err(ctx, "X.509 untrusted certificate chain");
+        return TLS92_ERR_AUTH;
+    }
+    return TLS92_OK;
 }
 
 /* ---------- Low-level I/O helpers ---------- */
@@ -972,10 +1708,13 @@ static int tls_recv_server_hello(TLS92_CTX *ctx,
 
 static int tls_recv_server_flight(TLS92_CTX *ctx,
                                   const c92_u8 s_fin_key[32],
+                                  const char *sni_host,
                                   C92_SHA256 *transcript,
                                   c92_u8 out_after_sfin_hash[32])
 {
     int state;
+    int do_verify;
+    TLS92_CERT_CAP cap;
     c92_u8 hdr[4];
     unsigned int hdr_pos;
     c92_u8 cur_type;
@@ -998,16 +1737,27 @@ static int tls_recv_server_flight(TLS92_CTX *ctx,
     cur_rem = 0;
     cur_total = 0;
     fin_pos = 0;
+    do_verify = (g_verify_mode == 1) || (g_verify_mode == -1 && g_root_count > 0);
+    tls_zero(&cap, (unsigned int)sizeof(cap));
+    if (do_verify) {
+        rc = tls_cap_alloc(&cap);
+        if (rc != TLS92_OK) {
+            tls_set_err(ctx, "X.509 GlobalAlloc failed for cert capture");
+            return rc;
+        }
+    }
 
     while (state != ST_DONE) {
         int was_enc;
 
         rc = tls_read_record(ctx, TLS92_HS_TIMEOUT_MS, 0, 0, &rtype, &rlen, &was_enc);
         if (rc <= 0) {
+            tls_cap_free(&cap);
             return (rc == 0) ? TLS92_ERR_IO : rc;
         }
         if (rtype == RT_CCS) {
             if (was_enc || rlen != 1U || ctx->rec_buf[0] != 0x01 || ctx->ccs_count >= TLS92_MAX_CCS) {
+                tls_cap_free(&cap);
                 tls_set_err(ctx, "invalid ChangeCipherSpec during handshake");
                 return TLS92_ERR_PROTO;
             }
@@ -1022,9 +1772,11 @@ static int tls_recv_server_flight(TLS92_CTX *ctx,
             } else {
                 tls_set_err(ctx, "malformed handshake alert");
             }
+            tls_cap_free(&cap);
             return TLS92_ERR_ALERT;
         }
         if (!was_enc || rtype != RT_HANDSHAKE) {
+            tls_cap_free(&cap);
             tls_set_err(ctx, "expected encrypted handshake message");
             return TLS92_ERR_PROTO;
         }
@@ -1049,32 +1801,38 @@ static int tls_recv_server_flight(TLS92_CTX *ctx,
 
                 if (state == ST_EXPECT_EE) {
                     if (cur_type != HS_ENC_EXT) {
+                        tls_cap_free(&cap);
                         tls_set_err(ctx, "expected EncryptedExtensions");
                         return TLS92_ERR_PROTO;
                     }
                     c92_sha256_update(transcript, hdr, 4U);
                 } else if (state == ST_EXPECT_CERT) {
                     if (cur_type != HS_CERTIFICATE) {
+                        tls_cap_free(&cap);
                         tls_set_err(ctx, "expected Certificate message");
                         return TLS92_ERR_PROTO;
                     }
                     if (cur_total == 0UL || cur_total > 131072UL) {
+                        tls_cap_free(&cap);
                         tls_set_err(ctx, "invalid Certificate length");
                         return TLS92_ERR_PROTO;
                     }
                     c92_sha256_update(transcript, hdr, 4U);
                 } else if (state == ST_EXPECT_CV) {
                     if (cur_type != HS_CERT_VERIFY) {
+                        tls_cap_free(&cap);
                         tls_set_err(ctx, "expected CertificateVerify");
                         return TLS92_ERR_PROTO;
                     }
                     if (cur_total < 4UL || cur_total > 4096UL) {
+                        tls_cap_free(&cap);
                         tls_set_err(ctx, "invalid CertificateVerify length");
                         return TLS92_ERR_PROTO;
                     }
                     c92_sha256_update(transcript, hdr, 4U);
                 } else if (state == ST_EXPECT_FIN) {
                     if (cur_type != HS_FINISHED || cur_total != 32UL) {
+                        tls_cap_free(&cap);
                         tls_set_err(ctx, "expected 32-byte server Finished");
                         return TLS92_ERR_PROTO;
                     }
@@ -1094,6 +1852,13 @@ static int tls_recv_server_flight(TLS92_CTX *ctx,
                     memcpy(fin_body + fin_pos, ctx->rec_buf + off, take);
                     fin_pos += take;
                 } else {
+                    if (do_verify) {
+                        if (state == ST_EXPECT_CERT) {
+                            tls_cap_feed_cert(&cap, ctx->rec_buf + off, take);
+                        } else if (state == ST_EXPECT_CV) {
+                            tls_cap_feed_cv(&cap, ctx->rec_buf + off, take);
+                        }
+                    }
                     c92_sha256_update(transcript, ctx->rec_buf + off, take);
                 }
                 off += take;
@@ -1104,6 +1869,9 @@ static int tls_recv_server_flight(TLS92_CTX *ctx,
                 if (state == ST_EXPECT_EE) {
                     state = ST_EXPECT_CERT;
                 } else if (state == ST_EXPECT_CERT) {
+                    if (do_verify) {
+                        tls_hash_snapshot(transcript, cap.cv_hash);
+                    }
                     state = ST_EXPECT_CV;
                 } else if (state == ST_EXPECT_CV) {
                     state = ST_EXPECT_FIN;
@@ -1114,6 +1882,7 @@ static int tls_recv_server_flight(TLS92_CTX *ctx,
                         tls_zero(pre_fin_hash, sizeof(pre_fin_hash));
                         tls_zero(expected_fin, sizeof(expected_fin));
                         tls_zero(fin_body, sizeof(fin_body));
+                        tls_cap_free(&cap);
                         tls_set_err(ctx, "server Finished HMAC verification failed");
                         return TLS92_ERR_AUTH;
                     }
@@ -1131,9 +1900,19 @@ static int tls_recv_server_flight(TLS92_CTX *ctx,
         }
 
         if (state == ST_DONE && off < rlen) {
+            tls_cap_free(&cap);
             tls_set_err(ctx, "unexpected bytes trailing server Finished");
             return TLS92_ERR_PROTO;
         }
+    }
+
+    if (do_verify) {
+        rc = tls_verify_server_identity(ctx, &cap, sni_host);
+        tls_cap_free(&cap);
+        if (rc != TLS92_OK) {
+            return rc;
+        }
+        ctx->cert_verified = 1;
     }
 
     return TLS92_OK;
@@ -1349,7 +2128,7 @@ int tls92_connect(TLS92_CTX **out_ctx,
     tls_zero(s_hs_secret, sizeof(s_hs_secret));
 
     /* Decrypt and verify EE, Certificate, CertificateVerify, Server Finished */
-    rc = tls_recv_server_flight(ctx, s_fin_key, &transcript, after_sfin_hash);
+    rc = tls_recv_server_flight(ctx, s_fin_key, sni_host, &transcript, after_sfin_hash);
     tls_zero(s_fin_key, sizeof(s_fin_key));
     if (rc != TLS92_OK) {
         goto fail;

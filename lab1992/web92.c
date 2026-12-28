@@ -18,10 +18,25 @@
 #define ID_GO         102
 #define ID_GOOGLE     103
 #define ID_MSFT       104
-#define ID_CHATGPT    105
-#define ID_EXAMPLE    106
-#define ID_DOC        107
-#define ID_TIMER_NAV  201
+#define ID_CHATGPT     105
+#define ID_EXAMPLE     106
+#define ID_DOC         107
+#define ID_AI_SIMPLIFY 108
+#define ID_TIMER_NAV   201
+#define ID_KEY_EDIT    301
+#define ID_KEY_OK      302
+#define ID_KEY_CLR     303
+#define ID_KEY_CANCEL  304
+
+/* AI Simplify (Gemini direct TLS 1.3) */
+#define WEB_GEM_HOST   "generativelanguage.googleapis.com"
+#define WEB_GEM_PORT   443U
+#define WEB_GEM_PATH   "/v1beta/models/gemini-3.8-flash:generateContent"
+#define WEB_MAX_KEY    160
+#define WEB_AI_SRC_CAP 3200U
+#define WEB_AI_REQ_CAP 6144U
+#define WEB_AI_RAW_CAP 24576U
+#define WEB_AI_OUT_CAP 20480U
 
 /* Network and HTTP limits */
 #define IO_BUF_CAP       2048U
@@ -196,6 +211,8 @@ static HWND g_hMain = NULL;
 static HWND g_hBack = NULL;
 static HWND g_hUrl = NULL;
 static HWND g_hDoc = NULL;
+static HWND g_hKeyDlg = NULL;
+static HWND g_hKeyEdit = NULL;
 
 static HFONT g_fUI = NULL;
 static HFONT g_fBody = NULL;
@@ -254,6 +271,10 @@ static unsigned int g_peer_port = 0U;
 static int g_http_status = 0;
 static int g_is_tls_page = 0;
 static int g_tls_cipher = 0;
+static int g_tls_cert_ok = 0;
+static int g_roots_loaded = 0;
+static int g_ai_page = 0;
+static char g_api_key[WEB_MAX_KEY];
 static int g_redirects = 0;
 static int g_is_welcome = 1;
 static int g_is_error_page = 0;
@@ -280,7 +301,8 @@ static const char g_welcome_html[] =
     "<ul>"
     "<li>Transport: Direct TCP/IP via clean-room <code>net92</code> (NE2000 polling + DNS UDP/53)</li>"
     "<li>Security: RFC 8446 <b>TLS 1.3</b> via <code>tls92</code> (X25519 + ChaCha20-Poly1305 + SHA-256)</li>"
-    "<li>Trust note: Server Finished HMAC verified; X.509 CA chain validation not bundled in v1</li>"
+    "<li>Trust: Full <b>X.509 v3 chain</b> + CertificateVerify + SAN/wildcard + DOS RTC (ISRG X1, GTS R1, DigiCert G2)</li>"
+    "<li>AI Simplify: Sequential TLS 1.3 call to Gemini distills any fetched page into crisp 1992 HTML 2.0</li>"
     "<li>HTTP: HTTP/1.1, <code>Connection: close</code>, <code>Accept-Encoding: identity</code>, chunked decoder, 3 redirects</li>"
     "</ul>"
     "<p><small>Tip: Enter any hostname (defaults to https://) or click a link above. "
@@ -558,7 +580,12 @@ static void format_default_status(void)
 {
     char buf[200];
     if (g_is_welcome) {
-        set_status("Ready | Native TLS 1.3 (X25519+ChaCha20, no-CA-verify) | NE2000 0x300");
+        if (g_roots_loaded > 0) {
+            sprintf(buf, "Ready | TLS 1.3 X.509 OK (%d CAs) | NE2000 0x300", g_roots_loaded);
+        } else {
+            copy_str(buf, (int)sizeof(buf), "Ready | TLS 1.3 (no-CA-verify) | NE2000 0x300");
+        }
+        set_status(buf);
         return;
     }
     if (g_is_error_page) {
@@ -567,13 +594,16 @@ static void format_default_status(void)
         return;
     }
     if (g_is_tls_page) {
-        if (g_tls_cipher == 0x1303 || g_tls_cipher == 0) {
-            sprintf(buf, "TLS 1.3 (X25519+ChaCha20, no-CA-verify) | HTTP %d | %lu B%s | %u.%u.%u.%u:%u",
+        if (g_tls_cert_ok) {
+            sprintf(buf, "%sTLS 1.3 X.509 OK | HTTP %d | %lu B%s | %u.%u.%u.%u:%u",
+                    g_ai_page ? "AI Simplified | " : "",
                     g_http_status, g_raw_len, g_raw_truncated ? "+trunc" : "",
                     g_peer_ip[0], g_peer_ip[1], g_peer_ip[2], g_peer_ip[3], g_peer_port);
         } else {
-            sprintf(buf, "TLS 1.3 (0x%04X, no-CA-verify) | HTTP %d | %lu B%s | %u.%u.%u.%u:%u",
-                    g_tls_cipher, g_http_status, g_raw_len, g_raw_truncated ? "+trunc" : "",
+            sprintf(buf, "%sTLS 1.3 (0x%04X, no-CA-verify) | HTTP %d | %lu B%s | %u.%u.%u.%u:%u",
+                    g_ai_page ? "AI Simplified | " : "",
+                    g_tls_cipher ? g_tls_cipher : 0x1303,
+                    g_http_status, g_raw_len, g_raw_truncated ? "+trunc" : "",
                     g_peer_ip[0], g_peer_ip[1], g_peer_ip[2], g_peer_ip[3], g_peer_port);
         }
     } else {
@@ -650,6 +680,9 @@ static void write_diag_log(const char *req_url)
     fprintf(fp, "FINAL_URL=%s\n", g_cur_url);
     fprintf(fp, "TRANSPORT=%s\n", g_is_tls_page ? "TLS13" : "HTTP");
     fprintf(fp, "CIPHER=0x%04X\n", g_tls_cipher);
+    fprintf(fp, "X509_OK=%d\n", g_tls_cert_ok);
+    fprintf(fp, "CERT_VERIFIED=%d\n", g_tls_cert_ok);
+    fprintf(fp, "ROOTS=%d\n", g_roots_loaded);
     fprintf(fp, "IP=%u.%u.%u.%u\n", g_peer_ip[0], g_peer_ip[1], g_peer_ip[2], g_peer_ip[3]);
     fprintf(fp, "PORT=%u\n", g_peer_port);
     fprintf(fp, "HTTP_STATUS=%d\n", g_http_status);
@@ -1129,6 +1162,8 @@ static int fetch_url_with_redirects(const char *start_url)
         g_peer_ip[2] = ip[2]; g_peer_ip[3] = ip[3];
         g_peer_port = port;
         g_is_tls_page = is_tls;
+        g_tls_cert_ok = 0;
+        g_ai_page = 0;
 
         memset(&ws, 0, sizeof(ws));
         ws.is_tls = is_tls;
@@ -1153,6 +1188,7 @@ static int fetch_url_with_redirects(const char *start_url)
                 return -4;
             }
             g_tls_cipher = tls92_cipher_id(ws.tls);
+            g_tls_cert_ok = tls92_cert_verified(ws.tls);
         }
 
         if ((is_tls && port == 443U) || (!is_tls && port == 80U)) {
@@ -2610,6 +2646,612 @@ static void relayout_doc(int reset_scroll)
 
 /* ---------- Navigation entry point ---------- */
 
+static void load_key_from_dos_env(void)
+{
+    LPSTR env;
+    LPSTR p;
+    const char *target = "GEMINI_API_KEY";
+    int tlen;
+    int i;
+    int match;
+    int vlen;
+
+    g_api_key[0] = '\0';
+    env = GetDOSEnvironment();
+    if (!env) return;
+    tlen = (int)strlen(target);
+    p = env;
+    while (*p != '\0') {
+        match = 1;
+        for (i = 0; i < tlen; i++) {
+            if (p[i] == '\0' || !ci_eq_char(p[i], target[i])) {
+                match = 0;
+                break;
+            }
+        }
+        if (match && p[tlen] == '=') {
+            p += tlen + 1;
+            vlen = 0;
+            while (*p != '\0' && vlen < WEB_MAX_KEY - 1) {
+                g_api_key[vlen++] = *p++;
+            }
+            g_api_key[vlen] = '\0';
+            trim_ws(g_api_key);
+            break;
+        }
+        while (*p != '\0') p++;
+        p++;
+    }
+}
+
+static void ai_far_append(char far *dst, unsigned int *pos, unsigned int cap, const char *s)
+{
+    unsigned int i;
+    i = 0U;
+    while (s[i] != '\0' && *pos + 1U < cap) {
+        dst[*pos] = s[i];
+        (*pos)++;
+        i++;
+    }
+    if (*pos < cap) dst[*pos] = '\0';
+}
+
+static void ai_far_append_ch(char far *dst, unsigned int *pos, unsigned int cap, char c)
+{
+    if (*pos + 1U < cap) {
+        dst[*pos] = c;
+        (*pos)++;
+        dst[*pos] = '\0';
+    }
+}
+
+static void ai_far_append_json_esc(char far *dst, unsigned int *pos, unsigned int cap, const char far *src)
+{
+    unsigned int i;
+    unsigned char ch;
+    for (i = 0U; src[i] != '\0'; i++) {
+        ch = (unsigned char)src[i];
+        if (ch == '"') ai_far_append(dst, pos, cap, "\\\"");
+        else if (ch == '\\') ai_far_append(dst, pos, cap, "\\\\");
+        else if (ch == '\n') ai_far_append(dst, pos, cap, "\\n");
+        else if (ch == '\r') { /* skip */ }
+        else if (ch == '\t') ai_far_append(dst, pos, cap, " ");
+        else if (ch >= 0x20U && ch <= 0x7EU) ai_far_append_ch(dst, pos, cap, (char)ch);
+    }
+}
+
+static void ai_scrub_key_far(char far *buf, unsigned int len)
+{
+    unsigned int klen;
+    unsigned int i;
+    unsigned int j;
+    int match;
+
+    klen = (unsigned int)strlen(g_api_key);
+    if (klen < 4U || len < klen) return;
+    for (i = 0U; i + klen <= len; i++) {
+        match = 1;
+        for (j = 0U; j < klen; j++) {
+            if (buf[i + j] != g_api_key[j]) { match = 0; break; }
+        }
+        if (match) {
+            for (j = 0U; j < klen; j++) buf[i + j] = '*';
+            i += klen - 1U;
+        }
+    }
+}
+
+static unsigned int ai_extract_page_text(char far *out, unsigned int cap)
+{
+    unsigned long pos;
+    unsigned int opos;
+    int in_tag;
+    int skip_tag;
+    int last_sp;
+    unsigned char c;
+    char tbuf[12];
+    int tlen;
+    int is_end;
+
+    opos = 0U;
+    out[0] = '\0';
+    in_tag = 0;
+    skip_tag = 0;
+    last_sp = 1;
+    tlen = 0;
+    is_end = 0;
+
+    for (pos = 0UL; pos < g_raw_len && opos + 2U < cap; pos++) {
+        c = raw_byte_at(pos);
+        if (c == '<') {
+            in_tag = 1;
+            tlen = 0;
+            is_end = 0;
+            continue;
+        }
+        if (in_tag) {
+            if (tlen == 0 && c == '/') {
+                is_end = 1;
+            } else if (c == '>') {
+                tbuf[tlen] = '\0';
+                if (!is_end) {
+                    if (ci_equals(tbuf, "script") || ci_equals(tbuf, "style") ||
+                        ci_equals(tbuf, "svg") || ci_equals(tbuf, "noscript")) {
+                        skip_tag = 1;
+                    }
+                } else {
+                    if (ci_equals(tbuf, "script") || ci_equals(tbuf, "style") ||
+                        ci_equals(tbuf, "svg") || ci_equals(tbuf, "noscript")) {
+                        skip_tag = 0;
+                    }
+                }
+                if (!skip_tag && !last_sp) {
+                    ai_far_append_ch(out, &opos, cap, ' ');
+                    last_sp = 1;
+                }
+                in_tag = 0;
+            } else if (tlen < (int)sizeof(tbuf) - 1 && c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+                tbuf[tlen++] = (char)c;
+            }
+            continue;
+        }
+        if (skip_tag) continue;
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            if (!last_sp) {
+                ai_far_append_ch(out, &opos, cap, ' ');
+                last_sp = 1;
+            }
+        } else if (c >= 0x20U && c < 0x7FU) {
+            ai_far_append_ch(out, &opos, cap, (char)c);
+            last_sp = 0;
+        }
+    }
+    raw_unlock_cache();
+    out[opos] = '\0';
+    return opos;
+}
+
+static unsigned int ai_find_hdr_end_far(const char far *raw, unsigned int len, unsigned int *skip)
+{
+    unsigned int i;
+    for (i = 0U; i + 3U < len; i++) {
+        if (raw[i] == '\r' && raw[i + 1U] == '\n' && raw[i + 2U] == '\r' && raw[i + 3U] == '\n') {
+            *skip = 4U;
+            return i;
+        }
+    }
+    *skip = 0U;
+    return len;
+}
+
+static int ai_extract_json_text(const char far *body, unsigned int blen,
+                                const char *key, char far *out, unsigned int ocap)
+{
+    unsigned int p;
+    unsigned int ks;
+    unsigned int kl;
+    unsigned int klen;
+    unsigned int opos;
+    unsigned int i;
+    char esc;
+    int match;
+
+    klen = (unsigned int)strlen(key);
+    p = 0U;
+    while (p < blen) {
+        if (body[p] == '"') {
+            p++;
+            ks = p;
+            while (p < blen) {
+                if (body[p] == '\\' && p + 1U < blen) p += 2U;
+                else if (body[p] == '"') break;
+                else p++;
+            }
+            kl = p - ks;
+            if (p < blen) p++;
+            while (p < blen && (body[p] == ' ' || body[p] == '\t' || body[p] == '\r' || body[p] == '\n')) p++;
+            if (p < blen && body[p] == ':' && kl == klen) {
+                match = 1;
+                for (i = 0U; i < klen; i++) {
+                    if (!ci_eq_char(body[ks + i], key[i])) { match = 0; break; }
+                }
+                if (match) {
+                    p++;
+                    while (p < blen && (body[p] == ' ' || body[p] == '\t' || body[p] == '\r' || body[p] == '\n')) p++;
+                    if (p < blen && body[p] == '"') {
+                        p++;
+                        opos = 0U;
+                        out[0] = '\0';
+                        while (p < blen && body[p] != '"' && opos + 2U < ocap) {
+                            if (body[p] == '\\' && p + 1U < blen) {
+                                p++;
+                                esc = body[p++];
+                                if (esc == 'n') ai_far_append_ch(out, &opos, ocap, '\n');
+                                else if (esc == 'r') { /* skip */ }
+                                else if (esc == 't') ai_far_append_ch(out, &opos, ocap, ' ');
+                                else if (esc == 'u' && p + 4U <= blen) {
+                                    p += 4U;
+                                    ai_far_append_ch(out, &opos, ocap, ' ');
+                                } else {
+                                    ai_far_append_ch(out, &opos, ocap, esc);
+                                }
+                            } else {
+                                ai_far_append_ch(out, &opos, ocap, body[p++]);
+                            }
+                        }
+                        out[opos] = '\0';
+                        return 1;
+                    }
+                }
+            }
+        } else {
+            p++;
+        }
+    }
+    return 0;
+}
+
+static void ai_load_html_far(const char far *html, unsigned int len)
+{
+    unsigned int start;
+    unsigned int end;
+    unsigned int i;
+
+    start = 0U;
+    end = len;
+    /* Strip optional ```html ... ``` markdown fences */
+    while (start < end && (html[start] == ' ' || html[start] == '\r' || html[start] == '\n')) start++;
+    if (start + 3U <= end && html[start] == '`' && html[start + 1U] == '`' && html[start + 2U] == '`') {
+        start += 3U;
+        while (start < end && html[start] != '\n') start++;
+        if (start < end) start++;
+    }
+    while (end > start && (html[end - 1U] == ' ' || html[end - 1U] == '\r' || html[end - 1U] == '\n')) end--;
+    if (end >= start + 3U && html[end - 1U] == '`' && html[end - 2U] == '`' && html[end - 3U] == '`') {
+        end -= 3U;
+    }
+
+    raw_reset();
+    for (i = start; i < end; i++) {
+        if (!raw_append_byte((unsigned char)html[i])) break;
+    }
+    raw_unlock_cache();
+}
+
+static void do_ai_simplify(void);
+
+long FAR PASCAL _export KeyDlgProc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    char tmp[WEB_MAX_KEY];
+    int run_after;
+    (void)lParam;
+
+    switch (msg) {
+    case WM_CREATE:
+        CreateWindow("STATIC", "Gemini API key (memory only, never saved):",
+            WS_CHILD | WS_VISIBLE, 12, 10, 316, 18, hDlg, NULL, g_hInst, NULL);
+        g_hKeyEdit = CreateWindow("EDIT", "",
+            WS_CHILD | WS_VISIBLE | WS_BORDER | ES_PASSWORD | ES_AUTOHSCROLL,
+            12, 32, 316, 24, hDlg, (HMENU)ID_KEY_EDIT, g_hInst, NULL);
+        CreateWindow("BUTTON", "OK",
+            WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+            66, 66, 72, 24, hDlg, (HMENU)ID_KEY_OK, g_hInst, NULL);
+        CreateWindow("BUTTON", "Clear",
+            WS_CHILD | WS_VISIBLE,
+            148, 66, 72, 24, hDlg, (HMENU)ID_KEY_CLR, g_hInst, NULL);
+        CreateWindow("BUTTON", "Cancel",
+            WS_CHILD | WS_VISIBLE,
+            230, 66, 72, 24, hDlg, (HMENU)ID_KEY_CANCEL, g_hInst, NULL);
+        if (g_fUI) SendMessage(g_hKeyEdit, WM_SETFONT, (WPARAM)g_fUI, FALSE);
+        SetFocus(g_hKeyEdit);
+        return 0;
+
+    case WM_COMMAND:
+        if (wParam == ID_KEY_OK) {
+            GetWindowText(g_hKeyEdit, (LPSTR)tmp, sizeof(tmp));
+            trim_ws(tmp);
+            copy_str(g_api_key, (int)sizeof(g_api_key), tmp);
+            memset(tmp, 0, sizeof(tmp));
+            SetWindowText(g_hKeyEdit, "");
+            run_after = (g_api_key[0] != '\0');
+            DestroyWindow(hDlg);
+            if (run_after) do_ai_simplify();
+        } else if (wParam == ID_KEY_CLR) {
+            memset(g_api_key, 0, sizeof(g_api_key));
+            SetWindowText(g_hKeyEdit, "");
+            DestroyWindow(hDlg);
+        } else if (wParam == ID_KEY_CANCEL) {
+            SetWindowText(g_hKeyEdit, "");
+            DestroyWindow(hDlg);
+        }
+        return 0;
+
+    case WM_CLOSE:
+        if (g_hKeyEdit) SetWindowText(g_hKeyEdit, "");
+        DestroyWindow(hDlg);
+        return 0;
+
+    case WM_DESTROY:
+        g_hKeyDlg = NULL;
+        g_hKeyEdit = NULL;
+        EnableWindow(g_hMain, TRUE);
+        SetActiveWindow(g_hMain);
+        return 0;
+    }
+    return DefWindowProc(hDlg, msg, wParam, lParam);
+}
+
+static void open_key_dialog(void)
+{
+    RECT rc;
+    int dx;
+    int dy;
+
+    if (g_hKeyDlg) {
+        SetActiveWindow(g_hKeyDlg);
+        return;
+    }
+    GetWindowRect(g_hMain, &rc);
+    dx = rc.left + 120;
+    dy = rc.top + 100;
+    if (dx < 0) dx = 20;
+    if (dy < 0) dy = 20;
+    g_hKeyDlg = CreateWindow("Web92KeyDlgClass", "Gemini API Key for AI Simplify",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        dx, dy, 346, 126, g_hMain, NULL, g_hInst, NULL);
+    if (g_hKeyDlg) {
+        EnableWindow(g_hMain, FALSE);
+        ShowWindow(g_hKeyDlg, SW_SHOW);
+        UpdateWindow(g_hKeyDlg);
+    }
+}
+
+static void do_ai_simplify(void)
+{
+    HGLOBAL hSrc;
+    HGLOBAL hReq;
+    HGLOBAL hRaw;
+    HGLOBAL hOut;
+    char far *lpSrc;
+    char far *lpReq;
+    char far *lpRaw;
+    char far *lpOut;
+    unsigned char ip[4];
+    WEB_STREAM ws;
+    HCURSOR old_cur;
+    unsigned int src_len;
+    unsigned int jpos;
+    unsigned int rpos;
+    unsigned int sent;
+    unsigned int chunk;
+    unsigned int i;
+    unsigned int total;
+    unsigned int hdr_end;
+    unsigned int hdr_skip;
+    unsigned int blen;
+    int rc;
+    int status;
+    int ok_txt;
+    char msg[160];
+    char clbuf[24];
+    char err_html[420];
+
+    if (g_busy) return;
+    if (g_api_key[0] == '\0') {
+        open_key_dialog();
+        return;
+    }
+    if (g_raw_len == 0UL) {
+        set_status("Load a page before clicking AI Simplify.");
+        return;
+    }
+
+    hSrc = GlobalAlloc(GMEM_MOVEABLE, (DWORD)WEB_AI_SRC_CAP);
+    hReq = GlobalAlloc(GMEM_MOVEABLE, (DWORD)WEB_AI_REQ_CAP);
+    hRaw = GlobalAlloc(GMEM_MOVEABLE, (DWORD)WEB_AI_RAW_CAP);
+    hOut = GlobalAlloc(GMEM_MOVEABLE, (DWORD)WEB_AI_OUT_CAP);
+    if (!hSrc || !hReq || !hRaw || !hOut) {
+        if (hSrc) GlobalFree(hSrc);
+        if (hReq) GlobalFree(hReq);
+        if (hRaw) GlobalFree(hRaw);
+        if (hOut) GlobalFree(hOut);
+        set_status("Out of global memory for AI Simplify.");
+        return;
+    }
+
+    lpSrc = (char far *)GlobalLock(hSrc);
+    lpReq = (char far *)GlobalLock(hReq);
+    lpRaw = (char far *)GlobalLock(hRaw);
+    lpOut = (char far *)GlobalLock(hOut);
+    if (!lpSrc || !lpReq || !lpRaw || !lpOut) {
+        if (lpSrc) GlobalUnlock(hSrc);
+        if (lpReq) GlobalUnlock(hReq);
+        if (lpRaw) GlobalUnlock(hRaw);
+        if (lpOut) GlobalUnlock(hOut);
+        GlobalFree(hSrc); GlobalFree(hReq); GlobalFree(hRaw); GlobalFree(hOut);
+        set_status("GlobalLock failed for AI Simplify.");
+        return;
+    }
+
+    g_busy = 1;
+    old_cur = SetCursor(LoadCursor(NULL, IDC_WAIT));
+    src_len = ai_extract_page_text(lpSrc, WEB_AI_SRC_CAP - 1U);
+    if (src_len == 0U) {
+        ai_far_append(lpSrc, &src_len, WEB_AI_SRC_CAP, "Empty page");
+    }
+
+    /* Build JSON request body in lpOut temporarily to measure Content-Length */
+    jpos = 0U;
+    lpOut[0] = '\0';
+    ai_far_append(lpOut, &jpos, WEB_AI_OUT_CAP,
+        "{\"contents\":[{\"parts\":[{\"text\":\"Distill this web page into clean minimal 1992 HTML 2.0 using only <h1>, <h2>, <p>, <ul>, <li>, and <a href>. No markdown, no CSS, no scripts. Page URL: ");
+    ai_far_append(lpOut, &jpos, WEB_AI_OUT_CAP, g_cur_url);
+    ai_far_append(lpOut, &jpos, WEB_AI_OUT_CAP, "\\n\\n");
+    ai_far_append_json_esc(lpOut, &jpos, WEB_AI_OUT_CAP, lpSrc);
+    ai_far_append(lpOut, &jpos, WEB_AI_OUT_CAP, "\"}]}]}");
+
+    /* Build HTTP/1.1 POST request in lpReq (x-goog-api-key sent strictly inside TLS 1.3) */
+    sprintf(clbuf, "%u", jpos);
+    rpos = 0U;
+    lpReq[0] = '\0';
+    ai_far_append(lpReq, &rpos, WEB_AI_REQ_CAP, "POST " WEB_GEM_PATH " HTTP/1.1\r\n");
+    ai_far_append(lpReq, &rpos, WEB_AI_REQ_CAP, "Host: " WEB_GEM_HOST "\r\n");
+    ai_far_append(lpReq, &rpos, WEB_AI_REQ_CAP, "Content-Type: application/json\r\n");
+    ai_far_append(lpReq, &rpos, WEB_AI_REQ_CAP, "x-goog-api-key: ");
+    ai_far_append(lpReq, &rpos, WEB_AI_REQ_CAP, g_api_key);
+    ai_far_append(lpReq, &rpos, WEB_AI_REQ_CAP, "\r\nContent-Length: ");
+    ai_far_append(lpReq, &rpos, WEB_AI_REQ_CAP, clbuf);
+    ai_far_append(lpReq, &rpos, WEB_AI_REQ_CAP, "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
+
+    set_status("AI Simplify: DNS resolving " WEB_GEM_HOST " ...");
+    rc = net92_dns(WEB_GEM_HOST, ip);
+    if (rc != NET92_OK) {
+        sprintf(err_html, "<html><body><h1>AI Simplify Error</h1><p>DNS failed: %.100s</p></body></html>",
+                net92_last_err());
+        raw_load_static(err_html);
+        g_is_error_page = 1;
+        copy_str(g_last_err, (int)sizeof(g_last_err), "AI Simplify DNS failed");
+        goto cleanup;
+    }
+
+    memset(&ws, 0, sizeof(ws));
+    ws.is_tls = 1;
+    g_peer_ip[0] = ip[0]; g_peer_ip[1] = ip[1]; g_peer_ip[2] = ip[2]; g_peer_ip[3] = ip[3];
+    g_peer_port = WEB_GEM_PORT;
+    g_is_tls_page = 1;
+    g_tls_cert_ok = 0;
+
+    set_status("AI Simplify: Connecting TCP to " WEB_GEM_HOST ":443 ...");
+    rc = net92_tcp_connect(&ws.tcp, ip, WEB_GEM_PORT, TCP_TIMEOUT_MS);
+    if (rc != NET92_OK) {
+        sprintf(err_html, "<html><body><h1>AI Simplify Error</h1><p>TCP connect failed: %.100s</p></body></html>",
+                net92_last_err());
+        raw_load_static(err_html);
+        g_is_error_page = 1;
+        copy_str(g_last_err, (int)sizeof(g_last_err), "AI Simplify TCP connect failed");
+        goto cleanup;
+    }
+
+    set_status("AI Simplify: TLS 1.3 handshake + X.509 verify ...");
+    rc = tls92_connect(&ws.tls, tls_send_cb, tls_recv_cb, &ws.tcp, WEB_GEM_HOST);
+    if (rc != TLS92_OK) {
+        sprintf(err_html, "<html><body><h1>AI Simplify Error</h1><p>TLS 1.3 handshake failed (%d): %.120s</p></body></html>",
+                rc, tls92_last_err(ws.tls));
+        stream_close(&ws);
+        raw_load_static(err_html);
+        g_is_error_page = 1;
+        copy_str(g_last_err, (int)sizeof(g_last_err), tls92_last_err(ws.tls));
+        goto cleanup;
+    }
+    g_tls_cipher = tls92_cipher_id(ws.tls);
+    g_tls_cert_ok = tls92_cert_verified(ws.tls);
+
+    set_status("AI Simplify: Asking Gemini to distill page into HTML 2.0 ...");
+    sent = 0U;
+    rc = 0;
+    while (sent < rpos) {
+        chunk = rpos - sent;
+        if (chunk > IO_BUF_CAP) chunk = IO_BUF_CAP;
+        fcopy_to_near((char *)g_io, lpReq + sent, chunk);
+        rc = tls92_send(ws.tls, g_io, chunk);
+        if (rc < 0) break;
+        sent += chunk;
+    }
+    /* Wipe request header containing API key immediately */
+    fzero(lpReq, rpos);
+
+    if (rc >= 0) {
+        sent = 0U;
+        while (sent < jpos) {
+            chunk = jpos - sent;
+            if (chunk > IO_BUF_CAP) chunk = IO_BUF_CAP;
+            fcopy_to_near((char *)g_io, lpOut + sent, chunk);
+            rc = tls92_send(ws.tls, g_io, chunk);
+            if (rc < 0) break;
+            sent += chunk;
+        }
+    }
+
+    total = 0U;
+    lpRaw[0] = '\0';
+    while (rc >= 0 && total + 1U < WEB_AI_RAW_CAP) {
+        chunk = WEB_AI_RAW_CAP - 1U - total;
+        if (chunk > IO_BUF_CAP) chunk = IO_BUF_CAP;
+        rc = tls92_recv(ws.tls, g_io, chunk, (total == 0U) ? 18000U : 8000U);
+        if (rc > 0) {
+            ncopy_to_far(lpRaw + total, (const char *)g_io, (unsigned int)rc);
+            total += (unsigned int)rc;
+            lpRaw[total] = '\0';
+        } else {
+            break;
+        }
+    }
+    stream_close(&ws);
+
+    if (total == 0U) {
+        raw_load_static("<html><body><h1>AI Simplify Error</h1><p>Empty response from Gemini API.</p></body></html>");
+        g_is_error_page = 1;
+        copy_str(g_last_err, (int)sizeof(g_last_err), "Empty Gemini response");
+        goto cleanup;
+    }
+
+    hdr_end = ai_find_hdr_end_far(lpRaw, total, &hdr_skip);
+    status = 0;
+    for (i = 0U; i < hdr_end && lpRaw[i] != ' '; i++) {}
+    while (i < hdr_end && lpRaw[i] == ' ') i++;
+    while (i < hdr_end && lpRaw[i] >= '0' && lpRaw[i] <= '9') {
+        status = status * 10 + (lpRaw[i] - '0');
+        i++;
+    }
+    g_http_status = status;
+    blen = (hdr_skip > 0U) ? (total - (hdr_end + hdr_skip)) : total;
+    ai_scrub_key_far(lpRaw + (hdr_end + hdr_skip), blen);
+
+    if (status == 200) {
+        ok_txt = ai_extract_json_text(lpRaw + (hdr_end + hdr_skip), blen, "text", lpOut, WEB_AI_OUT_CAP);
+        if (ok_txt) {
+            ai_scrub_key_far(lpOut, (unsigned int)lstrlen((LPCSTR)lpOut));
+            ai_load_html_far(lpOut, (unsigned int)lstrlen((LPCSTR)lpOut));
+            g_ai_page = 1;
+            g_is_welcome = 0;
+            g_is_error_page = 0;
+            copy_str(g_title, (int)sizeof(g_title), "AI Simplified (HTML 2.0)");
+            sprintf(msg, "AI Simplify complete (TLS 1.3 %s, HTTP 200)",
+                    g_tls_cert_ok ? "X.509 OK" : "no-CA-verify");
+        } else {
+            raw_load_static("<html><body><h1>AI Simplify</h1><p>Gemini returned HTTP 200 but no text field.</p></body></html>");
+            g_is_error_page = 1;
+            copy_str(g_last_err, (int)sizeof(g_last_err), "No text field in response");
+        }
+    } else {
+        ok_txt = ai_extract_json_text(lpRaw + (hdr_end + hdr_skip), blen, "message", lpOut, 300U);
+        if (!ok_txt) {
+            lpOut[0] = '\0';
+        }
+        ai_scrub_key_far(lpOut, (unsigned int)lstrlen((LPCSTR)lpOut));
+        sprintf(err_html,
+                "<html><body><h1>AI Simplify - HTTP %d</h1>"
+                "<p>Transport: TLS 1.3 %s</p><p>%.200Fs</p>"
+                "<p><small>Check GEMINI_API_KEY in DOS environment or click AI Simplify again.</small></p>"
+                "</body></html>",
+                status, g_tls_cert_ok ? "X.509 OK" : "no-CA-verify", (LPSTR)lpOut);
+        raw_load_static(err_html);
+        g_is_error_page = 0;
+        g_is_welcome = 0;
+        g_ai_page = 1;
+        copy_str(g_title, (int)sizeof(g_title), "AI Simplify Response");
+    }
+
+cleanup:
+    fzero(lpReq, WEB_AI_REQ_CAP);
+    GlobalUnlock(hSrc); GlobalUnlock(hReq); GlobalUnlock(hRaw); GlobalUnlock(hOut);
+    GlobalFree(hSrc); GlobalFree(hReq); GlobalFree(hRaw); GlobalFree(hOut);
+    relayout_doc(1);
+    format_default_status();
+    SetCursor(old_cur);
+    g_busy = 0;
+}
+
 static void navigate_url(const char *url, int push_hist)
 {
     char req_url[320];
@@ -3097,18 +3739,19 @@ static void layout_main(HWND hWnd)
     GetClientRect(hWnd, &rc);
     w = rc.right - rc.left;
     h = rc.bottom - rc.top;
-    btn_block = 31 + 3 + 34 + 3 + 52 + 3 + 44 + 3 + 58 + 3 + 58 + 4;
+    btn_block = 31 + 3 + 34 + 3 + 52 + 3 + 44 + 3 + 58 + 3 + 58 + 3 + 68 + 4;
     url_w = w - btn_block;
     if (url_w < 80) url_w = 80;
 
     MoveWindow(g_hBack, 4, 4, 24, 24, TRUE);
     MoveWindow(g_hUrl, 31, 5, url_w, 22, TRUE);
     x = 34 + url_w;
-    MoveWindow(GetDlgItem(hWnd, ID_GO),      x, 4, 34, 24, TRUE); x += 37;
-    MoveWindow(GetDlgItem(hWnd, ID_GOOGLE),  x, 4, 52, 24, TRUE); x += 55;
-    MoveWindow(GetDlgItem(hWnd, ID_MSFT),    x, 4, 44, 24, TRUE); x += 47;
-    MoveWindow(GetDlgItem(hWnd, ID_CHATGPT), x, 4, 58, 24, TRUE); x += 61;
-    MoveWindow(GetDlgItem(hWnd, ID_EXAMPLE), x, 4, 58, 24, TRUE);
+    MoveWindow(GetDlgItem(hWnd, ID_GO),          x, 4, 34, 24, TRUE); x += 37;
+    MoveWindow(GetDlgItem(hWnd, ID_GOOGLE),      x, 4, 52, 24, TRUE); x += 55;
+    MoveWindow(GetDlgItem(hWnd, ID_MSFT),        x, 4, 44, 24, TRUE); x += 47;
+    MoveWindow(GetDlgItem(hWnd, ID_CHATGPT),     x, 4, 58, 24, TRUE); x += 61;
+    MoveWindow(GetDlgItem(hWnd, ID_EXAMPLE),     x, 4, 58, 24, TRUE); x += 61;
+    MoveWindow(GetDlgItem(hWnd, ID_AI_SIMPLIFY), x, 4, 68, 24, TRUE);
 
     doc_h = h - TOOLBAR_H - STATUS_H - 6;
     if (doc_h < 40) doc_h = 40;
@@ -3240,6 +3883,9 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         hBtn = CreateWindow("BUTTON", "Example", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                             594, 4, 58, 24, hWnd, (HMENU)ID_EXAMPLE, g_hInst, NULL);
         SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fUI, FALSE);
+        hBtn = CreateWindow("BUTTON", "AI Simplify", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                            655, 4, 68, 24, hWnd, (HMENU)ID_AI_SIMPLIFY, g_hInst, NULL);
+        SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fUI, FALSE);
 
         g_hDoc = CreateWindow("Web92DocClass", "",
                               WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP,
@@ -3309,6 +3955,9 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         case ID_EXAMPLE:
             navigate_url("https://example.com/", 1);
             return 0;
+        case ID_AI_SIMPLIFY:
+            do_ai_simplify();
+            return 0;
         }
         break;
 
@@ -3331,6 +3980,11 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
     int cmd_len;
 
     g_hInst = hInst;
+    g_roots_loaded = tls92_load_win16_roots(hInst);
+    if (g_roots_loaded < 0) {
+        g_roots_loaded = 0;
+    }
+    load_key_from_dos_env();
     g_startup_url[0] = '\0';
     if (lpCmd && lpCmd[0]) {
         i = 0;
@@ -3366,6 +4020,11 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
         wc.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
         wc.lpszMenuName = NULL;
         wc.lpszClassName = "Web92DocClass";
+        RegisterClass(&wc);
+
+        wc.lpfnWndProc = KeyDlgProc;
+        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+        wc.lpszClassName = "Web92KeyDlgClass";
         RegisterClass(&wc);
     }
 
