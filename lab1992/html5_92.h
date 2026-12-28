@@ -23,6 +23,7 @@ typedef void *HGLOBAL;
 #define H5_TEXT_CAP       49152U
 #define H5_ATTR_POOL_CAP  32768U
 #define H5_CSS_CAP        49152U
+#define H5_JS_CAP         32768U
 
 /* Node types */
 #define H5_NODE_DOC       0
@@ -127,6 +128,7 @@ typedef void *HGLOBAL;
 #define H5_ATTR_HEIGHT      14
 #define H5_ATTR_DATA        15
 #define H5_ATTR_HIDDEN      16
+#define H5_ATTR_ONCLICK     17
 
 typedef struct {
     unsigned int  parent;
@@ -184,6 +186,9 @@ void h5_unlock(H5_DOC H5_FAR *doc);
 void h5_reset(H5_DOC H5_FAR *doc);
 
 int  h5_parse(H5_DOC H5_FAR *doc, H5_READ_BYTE_FN read_fn, unsigned long raw_len);
+unsigned int h5_extract_scripts(H5_READ_BYTE_FN read_fn, unsigned long raw_len,
+                                char H5_FAR *out_js, unsigned int max_js,
+                                int H5_FAR *out_count);
 
 unsigned char h5_lookup_tag(const char H5_FAR *name);
 int  h5_get_attr(const H5_DOC H5_FAR *doc, unsigned int node_idx,

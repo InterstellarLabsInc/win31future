@@ -17,6 +17,9 @@ A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)**
 *Flexbox navbar, `:root` custom properties (`--var`), 3 equal-height rounded cards, yellow `<mark>`, `<code>`, `<blockquote>`, styled `<table>` with `colspan`, UTF-8 CP1252 entities (`©`, `café`), and `display:none` / `<script>` truly hidden — `DOM 126 | CSS 27 | Box 26`.*
 ![WEB92 native HTML5 + CSS3 showcase](docs/web92_css_test.png)
 
+### Native 16-bit JavaScript Engine (`JS92` + `JS92DOM` inside `WEB92.EXE`)
+![WEB92 live JS92 interactive DOM/CSSOM/Console showcase](docs/web92_js_test.png)
+
 ### Live Native TLS 1.3 + X.509 (`WEB92.EXE` → `https://www.google.com/`)
 *Green padlock `TLS 1.3 X.509 OK | HTTP 200 | 90567 B | DOM 82 CSS 190` — live Google homepage over native 16-bit TLS 1.3 verified against GTS Root R1.*
 ![WEB92 live HTTPS www.google.com with X.509 OK](docs/web92_google_x509.png)
@@ -128,7 +131,8 @@ Built in pure ANSI C89 (`lab1992/html5_92.{h,c}` + `lab1992/css92.{h,c}` + `lab1
   - Properties: `color` (`#rgb`/`#rrggbb`, `rgb()`, named colors), `background-color`/`background` (solid + gradient first-stop fallback), `font-size`/`font-weight`/`font-style`/`text-decoration`/`text-align`, `display` (`block`/`inline`/`inline-block`/`flex`/`grid`/`table`/`none`), `flex-direction`, `justify-content`, `gap`, `margin` (incl. `auto` centering) / `padding` (1/2/4 shorthand + sides), `border*`/`border-radius` (`RoundRect`), `width`/`max-width`/`height`/`line-height`/`list-style`, `@media` filtering, and `:root` `--var` / `var(--var, fallback)`.
   - Also supports `file://` and bare DOS paths (`C:\LAB1992\TEST_CSS.HTM`) plus the **AI Simplify** toolbar button (sequential Gemini TLS 1.3 call distilling the page to crisp 1992 HTML 2.0).
 - **Exact HTML5/CSS3 Limits (Honest Notes)**
-  - **No JavaScript** execution (scripts are skipped cleanly).
+  - **Native `JS92` JavaScript Engine (ES5 + essential ES6 subset):** `js92.h/.c` + `js92dom.h/.c` (plus standalone `JS92.EXE` REPL/IDE). Supports `var`/`let`/`const`, closures, hoisting, arrow functions (`=>`), template literals, `if`/`while`/`do`/`for`/`for..of`/`for..in`/`switch`/`try`/`catch`/`throw`/`finally`, `Math`, `Date.now()`, `JSON.parse`/`stringify`, `String` methods, `Array.map`/`filter`/`reduce`/`forEach`, getter/setter hooks, and a 200,000-step gas guard. Live DOM/CSSOM/event bindings inside `WEB92.EXE` (`getElementById`, `querySelector`/`All`, `createElement`, `textContent`, `style.*`, `classList`, `appendChild`, `addEventListener('click')`, `onclick`, `setTimeout`/`setInterval`, `Console` drawer, auto-enabled for local `file://` pages and opt-in `JS:ON` toggle for external sites).
+  - **Honest `JS92` limits:** Uses 32-bit signed `long` integers (zero FPU / zero `WIN87EM.DLL`), no `class`/`extends`, destructuring, spread/rest, `Promise`/`async`/`await`, generators, `Map`/`Set`/`Symbol`, `import`/`export`, or `RegExp`; external sites with large minified ES2025 bundles default to `JS:off`.
   - **No external CSS (`<link rel="stylesheet">`) fetching** — only `<style>` blocks inside the fetched document and inline `style=""` attributes are parsed.
   - **No remote image fetching** — `<img>` renders as a labeled placeholder box honoring `width`/`height`/`alt`.
   - **192 KB raw HTML buffer cap** (`6 × 32 KB` paged `GlobalAlloc`); larger responses truncate cleanly with `+trunc` / `B+` in the status bar.

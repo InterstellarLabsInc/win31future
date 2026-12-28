@@ -220,6 +220,7 @@ static unsigned char h5_lookup_attr(const char H5_FAR *name)
     if (h5_ci_eq(name, "width")) return H5_ATTR_WIDTH;
     if (h5_ci_eq(name, "height")) return H5_ATTR_HEIGHT;
     if (h5_ci_eq(name, "hidden")) return H5_ATTR_HIDDEN;
+    if (h5_ci_eq(name, "onclick")) return H5_ATTR_ONCLICK;
     if (h5_ci_starts(name, "data-")) return H5_ATTR_DATA;
     return 0;
 }
@@ -1311,4 +1312,251 @@ int h5_parse(H5_DOC H5_FAR *doc, H5_READ_BYTE_FN read_fn, unsigned long raw_len)
     h5_trim(doc->title);
     h5_unlock(doc);
     return 0;
+}
+
+static int h5_js_type_ok(const char *tval)
+{
+    if (!tval || !tval[0]) return 1;
+    if (h5_ci_eq(tval, "text/javascript")) return 1;
+    if (h5_ci_eq(tval, "application/javascript")) return 1;
+    if (h5_ci_eq(tval, "text/ecmascript")) return 1;
+    if (h5_ci_eq(tval, "application/ecmascript")) return 1;
+    if (h5_ci_eq(tval, "module")) return 1;
+    return 0;
+}
+
+static void h5_js_append_ch(char H5_FAR *out, unsigned int *used, unsigned int cap, char c)
+{
+    if (!out || cap == 0U) return;
+    if (*used + 1U >= cap) return;
+    out[*used] = c;
+    (*used)++;
+    out[*used] = '\0';
+}
+
+unsigned int h5_extract_scripts(H5_READ_BYTE_FN read_fn, unsigned long raw_len,
+                                char H5_FAR *out_js, unsigned int max_js,
+                                int H5_FAR *out_count)
+{
+    unsigned long i;
+    unsigned char b;
+    unsigned char b2;
+    char tname[24];
+    char aname[28];
+    char aval[96];
+    int tnlen;
+    int anlen;
+    int avlen;
+    int is_close;
+    int self_close;
+    int has_src;
+    int type_ok;
+    int raw_mode;
+    int skip_script;
+    int svg_depth;
+    int count;
+    unsigned int used;
+    char q;
+    unsigned char tag;
+
+    if (out_count) *out_count = 0;
+    if (!read_fn || !out_js || max_js < 2U) return 0U;
+    out_js[0] = '\0';
+
+    used = 0U;
+    count = 0;
+    raw_mode = H5_RAW_NONE;
+    skip_script = 0;
+    svg_depth = 0;
+
+    for (i = 0UL; i < raw_len; i++) {
+        b = read_fn(i);
+
+        if (raw_mode == H5_RAW_COMMENT) {
+            if (b == '-' && i + 2UL < raw_len &&
+                read_fn(i + 1UL) == '-' && read_fn(i + 2UL) == '>') {
+                raw_mode = H5_RAW_NONE;
+                i += 2UL;
+            }
+            continue;
+        }
+        if (raw_mode == H5_RAW_SCRIPT) {
+            if (b == '<' && h5_raw_match_ci(read_fn, raw_len, i, "</script") &&
+                h5_raw_is_delim(read_fn, raw_len, i + 8UL)) {
+                while (i < raw_len && read_fn(i) != '>') i++;
+                raw_mode = H5_RAW_NONE;
+                skip_script = 0;
+            } else if (!skip_script) {
+                h5_js_append_ch(out_js, &used, max_js, (char)b);
+            }
+            continue;
+        }
+        if (raw_mode == H5_RAW_STYLE) {
+            if (b == '<' && h5_raw_match_ci(read_fn, raw_len, i, "</style") &&
+                h5_raw_is_delim(read_fn, raw_len, i + 7UL)) {
+                while (i < raw_len && read_fn(i) != '>') i++;
+                raw_mode = H5_RAW_NONE;
+            }
+            continue;
+        }
+        if (raw_mode == H5_RAW_NOSCRIPT) {
+            if (b == '<' && h5_raw_match_ci(read_fn, raw_len, i, "</noscript") &&
+                h5_raw_is_delim(read_fn, raw_len, i + 10UL)) {
+                while (i < raw_len && read_fn(i) != '>') i++;
+                raw_mode = H5_RAW_NONE;
+            }
+            continue;
+        }
+        if (raw_mode == H5_RAW_TEMPLATE) {
+            if (b == '<' && h5_raw_match_ci(read_fn, raw_len, i, "</template") &&
+                h5_raw_is_delim(read_fn, raw_len, i + 10UL)) {
+                while (i < raw_len && read_fn(i) != '>') i++;
+                raw_mode = H5_RAW_NONE;
+            }
+            continue;
+        }
+        if (raw_mode == H5_RAW_SVG) {
+            if (b == '<' && h5_raw_match_ci(read_fn, raw_len, i, "<svg") &&
+                h5_raw_is_delim(read_fn, raw_len, i + 4UL)) {
+                svg_depth++;
+                i += 3UL;
+            } else if (b == '<' && h5_raw_match_ci(read_fn, raw_len, i, "</svg") &&
+                       h5_raw_is_delim(read_fn, raw_len, i + 5UL)) {
+                while (i < raw_len && read_fn(i) != '>') i++;
+                svg_depth--;
+                if (svg_depth <= 0) raw_mode = H5_RAW_NONE;
+            }
+            continue;
+        }
+
+        if (b != '<') continue;
+        if (h5_raw_match_ci(read_fn, raw_len, i, "<!--")) {
+            raw_mode = H5_RAW_COMMENT;
+            i += 3UL;
+            continue;
+        }
+
+        i++;
+        while (i < raw_len && h5_is_space((char)read_fn(i))) i++;
+        if (i >= raw_len) break;
+        b2 = read_fn(i);
+        if (b2 == '!' || b2 == '?') {
+            while (i < raw_len && read_fn(i) != '>') i++;
+            continue;
+        }
+        is_close = 0;
+        if (b2 == '/') {
+            is_close = 1;
+            i++;
+            while (i < raw_len && h5_is_space((char)read_fn(i))) i++;
+        }
+
+        tnlen = 0;
+        while (i < raw_len) {
+            b2 = read_fn(i);
+            if (h5_is_space((char)b2) || b2 == '/' || b2 == '>') break;
+            if (tnlen < (int)sizeof(tname) - 1) tname[tnlen++] = h5_lower((char)b2);
+            i++;
+        }
+        tname[tnlen] = '\0';
+        tag = h5_lookup_tag(tname);
+
+        if (is_close) {
+            while (i < raw_len && read_fn(i) != '>') i++;
+            continue;
+        }
+
+        if (tag == H5_TAG_STYLE || tag == H5_TAG_NOSCRIPT ||
+            tag == H5_TAG_TEMPLATE || tag == H5_TAG_SVG) {
+            q = 0;
+            while (i < raw_len) {
+                b2 = read_fn(i);
+                if (q) { if ((char)b2 == q) q = 0; }
+                else if (b2 == '"' || b2 == '\'') q = (char)b2;
+                else if (b2 == '>') break;
+                i++;
+            }
+            if (tag == H5_TAG_STYLE) raw_mode = H5_RAW_STYLE;
+            else if (tag == H5_TAG_NOSCRIPT) raw_mode = H5_RAW_NOSCRIPT;
+            else if (tag == H5_TAG_TEMPLATE) raw_mode = H5_RAW_TEMPLATE;
+            else { raw_mode = H5_RAW_SVG; svg_depth = 1; }
+            continue;
+        }
+
+        if (tag != H5_TAG_SCRIPT) {
+            q = 0;
+            while (i < raw_len) {
+                b2 = read_fn(i);
+                if (q) { if ((char)b2 == q) q = 0; }
+                else if (b2 == '"' || b2 == '\'') q = (char)b2;
+                else if (b2 == '>') break;
+                i++;
+            }
+            continue;
+        }
+
+        /* Parse <script> attributes for src / type / self-close */
+        has_src = 0;
+        type_ok = 1;
+        self_close = 0;
+        while (i < raw_len) {
+            while (i < raw_len && h5_is_space((char)read_fn(i))) i++;
+            if (i >= raw_len) break;
+            b2 = read_fn(i);
+            if (b2 == '>') break;
+            if (b2 == '/') {
+                self_close = 1;
+                i++;
+                continue;
+            }
+            self_close = 0;
+            anlen = 0;
+            while (i < raw_len) {
+                b2 = read_fn(i);
+                if (h5_is_space((char)b2) || b2 == '=' || b2 == '/' || b2 == '>') break;
+                if (anlen < (int)sizeof(aname) - 1) aname[anlen++] = h5_lower((char)b2);
+                i++;
+            }
+            aname[anlen] = '\0';
+            while (i < raw_len && h5_is_space((char)read_fn(i))) i++;
+            avlen = 0;
+            if (i < raw_len && read_fn(i) == '=') {
+                i++;
+                while (i < raw_len && h5_is_space((char)read_fn(i))) i++;
+                q = 0;
+                if (i < raw_len && (read_fn(i) == '"' || read_fn(i) == '\'')) {
+                    q = (char)read_fn(i++);
+                }
+                while (i < raw_len) {
+                    b2 = read_fn(i);
+                    if (q) {
+                        if ((char)b2 == q) { i++; break; }
+                    } else if (h5_is_space((char)b2) || b2 == '>') {
+                        break;
+                    }
+                    if (avlen < (int)sizeof(aval) - 1) aval[avlen++] = (char)b2;
+                    i++;
+                }
+            }
+            aval[avlen] = '\0';
+            if (h5_ci_eq(aname, "src")) has_src = 1;
+            else if (h5_ci_eq(aname, "type")) type_ok = h5_js_type_ok(aval);
+        }
+
+        if (!self_close) {
+            raw_mode = H5_RAW_SCRIPT;
+            skip_script = (has_src || !type_ok);
+            if (!skip_script) {
+                if (count > 0) {
+                    h5_js_append_ch(out_js, &used, max_js, '\n');
+                    h5_js_append_ch(out_js, &used, max_js, ';');
+                    h5_js_append_ch(out_js, &used, max_js, '\n');
+                }
+                count++;
+            }
+        }
+    }
+
+    if (out_count) *out_count = count;
+    return used;
 }

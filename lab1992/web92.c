@@ -15,6 +15,8 @@
 #include "tls92.h"
 #include "html5_92.h"
 #include "css92.h"
+#include "js92.h"
+#include "js92dom.h"
 
 /* Control IDs */
 #define ID_BACK        100
@@ -26,11 +28,19 @@
 #define ID_EXAMPLE     106
 #define ID_DOC         107
 #define ID_AI_SIMPLIFY 108
+#define ID_JS_TOGGLE   109
+#define ID_CON_TOGGLE  110
+#define ID_CON_EDIT    111
 #define ID_TIMER_NAV   201
+#define ID_TIMER_JS    202
 #define ID_KEY_EDIT    301
 #define ID_KEY_OK      302
 #define ID_KEY_CLR     303
 #define ID_KEY_CANCEL  304
+
+/* JS Console drawer limit (far memory) */
+#define WEB_CON_CAP    4096U
+#define CON_H          110
 
 /* AI Simplify (Gemini direct TLS 1.3) */
 #define WEB_GEM_HOST   "generativelanguage.googleapis.com"
@@ -43,8 +53,8 @@
 #define WEB_AI_OUT_CAP 20480U
 
 /* Network and HTTP limits */
-#define IO_BUF_CAP       1024U
-#define HLINE_CAP        768U
+#define IO_BUF_CAP       512U
+#define HLINE_CAP        512U
 #define MAX_REDIRECTS    3
 #define MAX_HISTORY      8
 #define TCP_TIMEOUT_MS   10000U
@@ -105,6 +115,9 @@ static HWND g_hMain = NULL;
 static HWND g_hBack = NULL;
 static HWND g_hUrl = NULL;
 static HWND g_hDoc = NULL;
+static HWND g_hJsBtn = NULL;
+static HWND g_hConBtn = NULL;
+static HWND g_hCon = NULL;
 static HWND g_hKeyDlg = NULL;
 static HWND g_hKeyEdit = NULL;
 
@@ -140,15 +153,15 @@ static int g_last_layout_w = 0;
 /* Compact near buffers */
 static unsigned char g_io[IO_BUF_CAP];
 static char g_hline[HLINE_CAP];
-static char g_status[192];
-static char g_hover_url[192];
-static char g_cur_url[256];
-static char g_startup_url[256];
+static char g_status[160];
+static char g_hover_url[160];
+static char g_cur_url[224];
+static char g_startup_url[192];
 static char g_base_scheme[8];
 static char g_base_host[96];
 static unsigned int g_base_port = 443U;
-static char g_base_path[192];
-static char g_local_dir[160];
+static char g_base_path[160];
+static char g_local_dir[128];
 static char g_title[96];
 static char g_ctype[64];
 static char g_cenc[32];
@@ -172,7 +185,32 @@ static int g_hist_count = 0;
 static int g_hist_pos = -1;
 static int g_render_ok = 0;
 
-static const char g_welcome_html[] =
+/* Far JS92 engine, DOM bridge, script & console buffers */
+static HGLOBAL g_hJsVm = NULL;
+static HGLOBAL g_hJsDom = NULL;
+static HGLOBAL g_hJsSrc = NULL;
+static HGLOBAL g_hConBuf = NULL;
+static J9_VM far *g_js = NULL;
+static J9DOM_CTX far *g_dom = NULL;
+static unsigned int g_con_used = 0U;
+static int g_con_open = 0;
+static int g_js_user_mode = -1; /* -1=auto(local ON), 0=OFF, 1=ON */
+static int g_js_active = 0;
+static int g_js_loaded = 0;
+static int g_js_ok = 0;
+static int g_js_scripts = 0;
+static unsigned int g_js_bytes = 0U;
+static unsigned long g_js_steps = 0UL;
+static int g_js_clicks = 0;
+static int g_js_dirty = 0;
+static int g_js_title_dirty = 0;
+static int g_js_in_tick = 0;
+static int g_auto_jsclick = 0;
+static int g_auto_con = 0;
+static char g_js_err[96];
+static char g_js_last_log[128];
+
+static const char far g_welcome_html[] =
     "<!DOCTYPE html><html><head><title>Web92</title><style>"
     ":root{--a:#1d4ed8;--d:#1e3a8a;}"
     "body{background:#e2e8f0;color:#0f172a;font-size:13px;}"
@@ -315,6 +353,18 @@ static void fcopy_to_near(char *dst, const char far *src, unsigned int len)
     for (i = 0U; i < len; i++) dst[i] = src[i];
 }
 
+static void fcopy_str_to_near(char *dst, int max_len, const char far *src)
+{
+    int i;
+    if (max_len <= 0) return;
+    i = 0;
+    while (src && src[i] && i < max_len - 1) {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
 static void ncopy_to_far(char far *dst, const char *src, unsigned int len)
 {
     unsigned int i;
@@ -418,7 +468,7 @@ static unsigned char FAR web_read_raw_cb(unsigned long pos)
     return raw_byte_at(pos);
 }
 
-static void raw_load_static(const char *s)
+static void raw_load_static_far(const char far *s)
 {
     unsigned int i;
     raw_reset();
@@ -426,6 +476,11 @@ static void raw_load_static(const char *s)
         if (!raw_append_byte((unsigned char)s[i])) break;
     }
     raw_unlock_cache();
+}
+
+static void raw_load_static(const char *s)
+{
+    raw_load_static_far((const char far *)s);
 }
 
 /* ---------- Status bar, history, diagnostics ---------- */
@@ -463,13 +518,18 @@ static void format_default_status(void)
         return;
     }
     if (g_is_error_page) {
-        sprintf(buf, "Error | %.140s", g_last_err);
+        sprintf(buf, "Error | %.120s", g_last_err);
         set_status(buf);
         return;
     }
     if (g_is_local_file) {
-        sprintf(buf, "Local | %lu B | DOM %u | CSS %u | Box %u",
-                g_raw_len, nodes, rules, boxes);
+        if (g_js_active && g_js_scripts > 0) {
+            sprintf(buf, "Local | %lu B | DOM %u CSS %u | JS %s (%lu st)",
+                    g_raw_len, nodes, rules, g_js_ok ? "OK" : "ERR", g_js_steps);
+        } else {
+            sprintf(buf, "Local | %lu B | DOM %u | CSS %u | Box %u",
+                    g_raw_len, nodes, rules, boxes);
+        }
         set_status(buf);
         return;
     }
@@ -581,6 +641,14 @@ static void write_diag_log(const char *req_url)
     fprintf(fp, "SPANS=%u\n", g_css ? g_css->span_count : 0U);
     fprintf(fp, "LINKS=%u\n", g_link_count);
     fprintf(fp, "RENDER_OK=%d\n", g_render_ok);
+    fprintf(fp, "JS_ACTIVE=%d\n", g_js_active);
+    fprintf(fp, "JS_SCRIPTS=%d\n", g_js_scripts);
+    fprintf(fp, "JS_BYTES=%u\n", g_js_bytes);
+    fprintf(fp, "JS_OK=%d\n", g_js_ok);
+    fprintf(fp, "JS_STEPS=%lu\n", g_js_steps);
+    fprintf(fp, "JS_CLICKS=%d\n", g_js_clicks);
+    fprintf(fp, "JS_LOG=%s\n", g_js_last_log);
+    fprintf(fp, "JS_ERR=%s\n", g_js_err);
     fprintf(fp, "ERR=%s\n", g_last_err);
     fclose(fp);
 }
@@ -1442,6 +1510,505 @@ static void sync_scrollbar(HWND hDoc)
     }
 }
 
+/* ---------- Console drawer & JS92 live runtime ---------- */
+
+static void con_sync_ui(void)
+{
+    char far *cp;
+    if (!g_hCon || !g_hConBuf) return;
+    cp = (char far *)GlobalLock(g_hConBuf);
+    if (!cp) return;
+    SetWindowText(g_hCon, (LPSTR)cp);
+    SendMessage(g_hCon, EM_SETSEL, 0, MAKELONG(g_con_used, g_con_used));
+    SendMessage(g_hCon, WM_VSCROLL, SB_BOTTOM, 0L);
+    GlobalUnlock(g_hConBuf);
+}
+
+static void con_clear(void)
+{
+    char far *cp;
+    g_con_used = 0U;
+    if (g_hConBuf) {
+        cp = (char far *)GlobalLock(g_hConBuf);
+        if (cp) { cp[0] = '\0'; GlobalUnlock(g_hConBuf); }
+    }
+    if (g_hCon && g_con_open) SetWindowText(g_hCon, (LPSTR)"");
+}
+
+static void con_append_far(const char *prefix, const char far *msg)
+{
+    char far *cp;
+    unsigned int i;
+    unsigned int plen;
+    unsigned int mlen;
+
+    if (!g_hConBuf) return;
+    plen = prefix ? (unsigned int)strlen(prefix) : 0U;
+    mlen = 0U;
+    if (msg) {
+        while (msg[mlen] && mlen < 512U) mlen++;
+    }
+    if (g_con_used + plen + mlen + 4U >= WEB_CON_CAP) {
+        g_con_used = 0U;
+    }
+    cp = (char far *)GlobalLock(g_hConBuf);
+    if (!cp) return;
+    if (g_con_used > 0U && g_con_used + 2U < WEB_CON_CAP) {
+        cp[g_con_used++] = '\r';
+        cp[g_con_used++] = '\n';
+    }
+    for (i = 0U; i < plen && g_con_used + 1U < WEB_CON_CAP; i++) {
+        cp[g_con_used++] = prefix[i];
+    }
+    for (i = 0U; i < mlen && g_con_used + 1U < WEB_CON_CAP; i++) {
+        char ch;
+        ch = msg[i];
+        if (ch == '\r') continue;
+        if (ch == '\n') ch = ' ';
+        cp[g_con_used++] = ch;
+    }
+    cp[g_con_used] = '\0';
+    GlobalUnlock(g_hConBuf);
+    if (g_con_open) con_sync_ui();
+}
+
+static void con_append(const char *prefix, const char *msg)
+{
+    con_append_far(prefix, (const char far *)msg);
+}
+
+static void update_js_btn_label(void)
+{
+    int on;
+    if (!g_hJsBtn) return;
+    if (g_js_user_mode == 1) on = 1;
+    else if (g_js_user_mode == 0) on = 0;
+    else on = g_is_local_file;
+    SetWindowText(g_hJsBtn, (LPSTR)(on ? "JS:ON" : "JS:off"));
+}
+
+static void J9_CALL web_js_log_cb(void J9_FAR *user, const char J9_FAR *msg)
+{
+    char tmp[128];
+    (void)user;
+    con_append_far("[log] ", msg);
+    if (!g_js_last_log[0] && msg) {
+        fcopy_str_to_near(tmp, (int)sizeof(tmp), msg);
+        copy_str(g_js_last_log, (int)sizeof(g_js_last_log), tmp);
+    }
+}
+
+static void J9_CALL web_js_alert_cb(void J9_FAR *user, const char J9_FAR *msg)
+{
+    char tmp[128];
+    char sbuf[160];
+    (void)user;
+    con_append_far("[alert] ", msg);
+    if (msg) {
+        fcopy_str_to_near(tmp, (int)sizeof(tmp), msg);
+        sprintf(sbuf, "Alert: %.140s", tmp);
+        set_status(sbuf);
+    }
+}
+
+static void J9_CALL web_js_dirty_cb(void J9_FAR *user)
+{
+    (void)user;
+    g_js_dirty = 1;
+}
+
+static void J9_CALL web_js_title_cb(void J9_FAR *user, const char J9_FAR *title)
+{
+    (void)user;
+    if (title) {
+        fcopy_str_to_near(g_title, (int)sizeof(g_title), title);
+        g_js_title_dirty = 1;
+    }
+}
+
+static int js_ensure_vm(void)
+{
+    if (!g_hJsVm) {
+        g_hJsVm = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)sizeof(J9_VM));
+        if (!g_hJsVm) return -1;
+        g_js = (J9_VM far *)GlobalLock(g_hJsVm);
+        if (!g_js) { GlobalFree(g_hJsVm); g_hJsVm = NULL; return -1; }
+        if (j9_init(g_js) != 0) {
+            GlobalUnlock(g_hJsVm);
+            GlobalFree(g_hJsVm);
+            g_hJsVm = NULL;
+            g_js = NULL;
+            return -1;
+        }
+    }
+    if (!g_hJsDom) {
+        g_hJsDom = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)sizeof(J9DOM_CTX));
+        if (!g_hJsDom) return -1;
+        g_dom = (J9DOM_CTX far *)GlobalLock(g_hJsDom);
+        if (!g_dom) { GlobalFree(g_hJsDom); g_hJsDom = NULL; return -1; }
+    }
+    if (!g_hJsSrc) {
+        g_hJsSrc = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)H5_JS_CAP);
+        if (!g_hJsSrc) return -1;
+    }
+    return 0;
+}
+
+static void js_teardown_page(void)
+{
+    if (g_hMain) KillTimer(g_hMain, ID_TIMER_JS);
+    if (g_dom) j9dom_reset(g_dom);
+    if (g_js) j9_reset(g_js);
+    g_js_active = 0;
+    g_js_loaded = 0;
+    g_js_ok = 0;
+    g_js_scripts = 0;
+    g_js_bytes = 0U;
+    g_js_steps = 0UL;
+    g_js_clicks = 0;
+    g_js_dirty = 0;
+    g_js_title_dirty = 0;
+    g_js_err[0] = '\0';
+    g_js_last_log[0] = '\0';
+}
+
+static void js_free_all(void)
+{
+    js_teardown_page();
+    if (g_dom) { j9dom_free(g_dom); g_dom = NULL; }
+    if (g_hJsDom) { GlobalUnlock(g_hJsDom); GlobalFree(g_hJsDom); g_hJsDom = NULL; }
+    if (g_js) { j9_free(g_js); g_js = NULL; }
+    if (g_hJsVm) { GlobalUnlock(g_hJsVm); GlobalFree(g_hJsVm); g_hJsVm = NULL; }
+    if (g_hJsSrc) { GlobalFree(g_hJsSrc); g_hJsSrc = NULL; }
+    if (g_hConBuf) { GlobalFree(g_hConBuf); g_hConBuf = NULL; }
+}
+
+static void css_layout_current(int view_w)
+{
+    HDC hdc;
+    if (!g_h5 || !g_css || !g_hDoc) return;
+    links_reset();
+    css_reset(g_css);
+    if (h5_lock(g_h5) == 0 && css_lock(g_css) == 0) {
+        if (g_h5->css_used > 0U) {
+            css_parse_stylesheet(g_css, g_h5->css, g_h5->css_used);
+        }
+        css_compute_styles(g_css, g_h5);
+        hdc = GetDC(g_hDoc);
+        if (hdc) {
+            g_lay_hdc = hdc;
+            css_layout(g_css, g_h5, view_w, web_measure_cb, web_line_h_cb, web_add_link_cb);
+            g_lay_hdc = NULL;
+            ReleaseDC(g_hDoc, hdc);
+        }
+        g_doc_height = g_css->doc_height;
+        rebuild_css_palette();
+        h5_unlock(g_h5);
+        css_unlock(g_css);
+    }
+    g_last_layout_w = view_w;
+    sync_scrollbar(g_hDoc);
+    InvalidateRect(g_hDoc, NULL, FALSE);
+    UpdateWindow(g_hDoc);
+}
+
+static void js_reflow_now(void)
+{
+    RECT rc;
+    int doc_w;
+    if (!g_hDoc) return;
+    GetClientRect(g_hDoc, &rc);
+    doc_w = rc.right - rc.left;
+    if (doc_w < 160) doc_w = 160;
+    css_layout_current(doc_w);
+    g_js_dirty = 0;
+}
+
+static void js_run_page_scripts(void)
+{
+    char far *jsp;
+    J9_VAL out_val;
+    int rc;
+    char sbuf[160];
+
+    con_clear();
+    if (g_js_user_mode == 1) g_js_active = 1;
+    else if (g_js_user_mode == 0) g_js_active = 0;
+    else g_js_active = g_is_local_file;
+    update_js_btn_label();
+
+    if (!g_js_active || g_is_error_page || g_raw_len == 0UL) return;
+    if (js_ensure_vm() != 0) {
+        copy_str(g_js_err, (int)sizeof(g_js_err), "JS92 alloc failed");
+        con_append("[err] ", g_js_err);
+        return;
+    }
+
+    jsp = (char far *)GlobalLock(g_hJsSrc);
+    if (!jsp) return;
+    g_js_bytes = h5_extract_scripts(web_read_raw_cb, g_raw_len, jsp, H5_JS_CAP, &g_js_scripts);
+    raw_unlock_cache();
+
+    if (g_js_scripts <= 0 || g_js_bytes == 0U) {
+        GlobalUnlock(g_hJsSrc);
+        con_append("[js] ", "No inline <script> blocks.");
+        return;
+    }
+
+    j9_reset(g_js);
+    j9_set_gas(g_js, 200000UL);
+    j9_set_io(g_js, NULL, web_js_log_cb, web_js_alert_cb);
+
+    g_js_dirty = 0;
+    g_js_title_dirty = 0;
+    if (h5_lock(g_h5) != 0) {
+        GlobalUnlock(g_hJsSrc);
+        return;
+    }
+    if (j9dom_attach(g_dom, g_js, g_h5, NULL, web_js_dirty_cb, web_js_title_cb) != 0) {
+        h5_unlock(g_h5);
+        GlobalUnlock(g_hJsSrc);
+        copy_str(g_js_err, (int)sizeof(g_js_err), "JS92DOM attach failed");
+        con_append("[err] ", g_js_err);
+        return;
+    }
+
+    out_val = j9_undef();
+    rc = j9_eval(g_js, jsp, g_js_bytes, &out_val);
+    g_js_steps = j9_steps(g_js);
+    g_js_loaded = 1;
+    if (rc == 0) {
+        g_js_ok = 1;
+        g_js_err[0] = '\0';
+        sprintf(sbuf, "OK: %d script(s), %u B, %lu steps", g_js_scripts, g_js_bytes, g_js_steps);
+        con_append("[js] ", sbuf);
+    } else {
+        g_js_ok = 0;
+        fcopy_str_to_near(g_js_err, (int)sizeof(g_js_err), j9_err(g_js));
+        sprintf(sbuf, "ERR (%d): %.80s (%lu st)", rc, g_js_err, g_js_steps);
+        con_append("[err] ", sbuf);
+    }
+    h5_unlock(g_h5);
+    GlobalUnlock(g_hJsSrc);
+
+    if (g_js_dirty) js_reflow_now();
+    if (g_js_title_dirty) { update_window_title(); g_js_title_dirty = 0; }
+    if (g_hMain && g_js_ok) SetTimer(g_hMain, ID_TIMER_JS, 100, NULL);
+}
+
+static int js_fire_node_click(unsigned int node_idx)
+{
+    int fired;
+    char oc[256];
+    char sbuf[128];
+    J9_VAL out_val;
+
+    if (!g_js_active || !g_js || !g_dom || !g_h5) return 0;
+    fired = 0;
+    g_js_dirty = 0;
+    g_js_title_dirty = 0;
+    if (h5_lock(g_h5) != 0) return 0;
+
+    fired = j9dom_fire_click(g_dom, node_idx);
+    if (h5_get_attr(g_h5, node_idx, H5_ATTR_ONCLICK, oc, (int)sizeof(oc)) && oc[0]) {
+        out_val = j9_undef();
+        if (j9_eval(g_js, (const char far *)oc, (unsigned int)strlen(oc), &out_val) != 0) {
+            fcopy_str_to_near(g_js_err, (int)sizeof(g_js_err), j9_err(g_js));
+            con_append("[err] ", g_js_err);
+        }
+        fired++;
+    }
+    g_js_steps = j9_steps(g_js);
+    h5_unlock(g_h5);
+
+    if (fired > 0) {
+        g_js_clicks += fired;
+        sprintf(sbuf, "click node=%u fired=%d steps=%lu", node_idx, fired, g_js_steps);
+        con_append("[evt] ", sbuf);
+        if (g_js_dirty) js_reflow_now();
+        if (g_js_title_dirty) { update_window_title(); g_js_title_dirty = 0; }
+        format_default_status();
+    }
+    return fired;
+}
+
+static void js_run_auto_clicks(void)
+{
+    static const char *ids[] = {
+        "btn-count", "btn-count", "btn-count",
+        "btn-theme",
+        "btn-add", "btn-add"
+    };
+    int i;
+    int node_idx;
+
+    if (!g_js_active || !g_js_ok || !g_dom || !g_h5) return;
+    for (i = 0; i < (int)(sizeof(ids) / sizeof(ids[0])); i++) {
+        if (h5_lock(g_h5) != 0) break;
+        node_idx = j9dom_find_by_id(g_dom, (const char far *)ids[i]);
+        h5_unlock(g_h5);
+        if (node_idx >= 0) {
+            js_fire_node_click((unsigned int)node_idx);
+        }
+    }
+}
+
+static void node_collect_text_rec(H5_DOC far *doc, unsigned int node_idx,
+                                  char *out, int *pos, int max_len, int depth)
+{
+    H5_NODE far *n;
+    unsigned int ch;
+    unsigned int k;
+    char c;
+
+    if (depth > 10 || node_idx >= doc->node_count || *pos >= max_len - 1) return;
+    n = &doc->nodes[node_idx];
+    if (n->node_type == H5_NODE_TEXT) {
+        for (k = 0U; k < n->text_len && *pos < max_len - 1; k++) {
+            c = doc->text[n->text_off + k];
+            out[(*pos)++] = c;
+        }
+        out[*pos] = '\0';
+        return;
+    }
+    ch = n->first_child;
+    while (ch != H5_NONE && ch < doc->node_count && *pos < max_len - 1) {
+        node_collect_text_rec(doc, ch, out, pos, max_len, depth + 1);
+        ch = doc->nodes[ch].next_sib;
+    }
+}
+
+static int find_node_for_click_label(const char *label, int is_btn)
+{
+    unsigned int i;
+    char buf[128];
+    char val[64];
+    int pos;
+    int found;
+
+    if (!g_h5 || !g_dom || !label || !label[0]) return -1;
+    if (h5_lock(g_h5) != 0) return -1;
+    found = -1;
+
+    for (i = 0U; i < g_h5->node_count; i++) {
+        H5_NODE far *n;
+        n = &g_h5->nodes[i];
+        if (n->node_type != H5_NODE_ELEM) continue;
+        if (is_btn) {
+            if (n->tag == H5_TAG_BUTTON) {
+                pos = 0; buf[0] = '\0';
+                node_collect_text_rec(g_h5, i, buf, &pos, (int)sizeof(buf), 0);
+                trim_ws(buf);
+                if (!buf[0]) h5_get_attr(g_h5, i, H5_ATTR_ARIA_LABEL, buf, (int)sizeof(buf));
+                if (ci_equals(buf, label)) { found = (int)i; break; }
+            } else if (n->tag == H5_TAG_INPUT) {
+                val[0] = '\0';
+                h5_get_attr(g_h5, i, H5_ATTR_VALUE, val, (int)sizeof(val));
+                if (ci_equals(val, label)) { found = (int)i; break; }
+            }
+        } else {
+            if (j9dom_has_listener(g_dom, i, "click") ||
+                h5_has_attr(g_h5, i, H5_ATTR_ONCLICK)) {
+                pos = 0; buf[0] = '\0';
+                node_collect_text_rec(g_h5, i, buf, &pos, (int)sizeof(buf), 0);
+                trim_ws(buf);
+                if (buf[0] && ci_contains(buf, label)) {
+                    found = (int)i;
+                    break;
+                }
+            }
+        }
+    }
+    h5_unlock(g_h5);
+    return found;
+}
+
+static int hit_test_js_node(int mx, int my)
+{
+    long doc_y;
+    unsigned int i;
+    unsigned int len;
+    char label[96];
+    int is_btn;
+    int bx_l, bx_r;
+    long bx_t, bx_b;
+
+    if (!g_js_active || !g_dom || !g_css || g_css->span_count == 0U) return -1;
+    if (css_lock(g_css) != 0) return -1;
+    doc_y = (long)my + g_scroll_y;
+    label[0] = '\0';
+    is_btn = 0;
+
+    /* Pass 1: direct hit on CSS_SP_BTN */
+    for (i = 0U; i < g_css->span_count; i++) {
+        CSS_SPAN far *sp;
+        sp = &g_css->spans[i];
+        if (sp->kind == CSS_SP_BTN &&
+            mx >= sp->x - 6 && mx <= sp->x + sp->w + 10 &&
+            doc_y >= sp->y - 6 && doc_y <= sp->y + (long)sp->h + 6) {
+            len = sp->text_len;
+            if (len >= (unsigned int)sizeof(label)) len = (unsigned int)sizeof(label) - 1U;
+            fcopy_to_near(label, g_css->span_text + sp->text_off, len);
+            label[len] = '\0';
+            is_btn = 1;
+            break;
+        }
+    }
+
+    /* Pass 2: hit anywhere inside CSS_BOX_BTN padding */
+    if (!label[0]) {
+        for (i = 0U; i < g_css->box_count; i++) {
+            CSS_BOX far *bx;
+            bx = &g_css->boxes[i];
+            if (bx->kind == CSS_BOX_BTN &&
+                mx >= bx->x && mx <= bx->x + bx->w &&
+                doc_y >= bx->y && doc_y <= bx->y + (long)bx->h) {
+                unsigned int j;
+                bx_l = bx->x; bx_r = bx->x + bx->w;
+                bx_t = bx->y; bx_b = bx->y + (long)bx->h;
+                for (j = 0U; j < g_css->span_count; j++) {
+                    CSS_SPAN far *sp;
+                    sp = &g_css->spans[j];
+                    if (sp->kind == CSS_SP_BTN &&
+                        sp->x >= bx_l - 2 && sp->x <= bx_r + 2 &&
+                        sp->y >= bx_t - 2 && sp->y <= bx_b + 2) {
+                        len = sp->text_len;
+                        if (len >= (unsigned int)sizeof(label)) len = (unsigned int)sizeof(label) - 1U;
+                        fcopy_to_near(label, g_css->span_text + sp->text_off, len);
+                        label[len] = '\0';
+                        is_btn = 1;
+                        break;
+                    }
+                }
+                if (label[0]) break;
+            }
+        }
+    }
+
+    /* Pass 3: hit on non-button text span (for element listeners / onclick) */
+    if (!label[0]) {
+        for (i = 0U; i < g_css->span_count; i++) {
+            CSS_SPAN far *sp;
+            sp = &g_css->spans[i];
+            if (sp->text_len > 0U &&
+                mx >= sp->x && mx <= sp->x + sp->w &&
+                doc_y >= sp->y && doc_y <= sp->y + (long)sp->h) {
+                len = sp->text_len;
+                if (len >= (unsigned int)sizeof(label)) len = (unsigned int)sizeof(label) - 1U;
+                fcopy_to_near(label, g_css->span_text + sp->text_off, len);
+                label[len] = '\0';
+                is_btn = 0;
+                break;
+            }
+        }
+    }
+
+    css_unlock(g_css);
+    trim_ws(label);
+    if (!label[0]) return -1;
+    return find_node_for_click_label(label, is_btn);
+}
+
 static void relayout_doc(int reset_scroll)
 {
     HDC hdc;
@@ -1456,6 +2023,13 @@ static void relayout_doc(int reset_scroll)
     doc_w = rc.right - rc.left;
     if (doc_w < 160) doc_w = 160;
 
+    /* On resize/reflow without reloading, keep live JS-mutated DOM intact */
+    if (!reset_scroll && g_js_loaded && !g_is_error_page) {
+        css_layout_current(doc_w);
+        return;
+    }
+
+    js_teardown_page();
     links_reset();
     css_reset(g_css);
 
@@ -1539,6 +2113,12 @@ static void relayout_doc(int reset_scroll)
     InvalidateRect(g_hDoc, NULL, FALSE);
     UpdateWindow(g_hDoc);
     g_render_ok = 1;
+
+    if (reset_scroll && !is_plain && !g_is_error_page && !g_is_welcome) {
+        js_run_page_scripts();
+    } else {
+        update_js_btn_label();
+    }
 }
 
 /* ---------- AI Simplify (Gemini direct TLS 1.3, preserved intact) ---------- */
@@ -2097,6 +2677,10 @@ static void navigate_url(const char *url, int push_hist)
     }
 
     relayout_doc(1);
+    if (g_auto_jsclick && g_js_active && g_js_ok) {
+        g_auto_jsclick = 0;
+        js_run_auto_clicks();
+    }
     format_default_status();
     write_diag_log(req_url);
 
@@ -2311,6 +2895,12 @@ static void paint_document(HWND hWnd)
         if (len >= (unsigned int)sizeof(buf)) len = (unsigned int)sizeof(buf) - 1U;
         fcopy_to_near(buf, g_css->span_text + sp->text_off, len);
         buf[len] = '\0';
+        {
+            unsigned int bi;
+            for (bi = 0U; bi < len; bi++) {
+                if ((unsigned char)buf[bi] < 0x20U) buf[bi] = ' ';
+            }
+        }
 
         if (sp->bg.set && sp->kind == CSS_SP_TEXT) {
             brc.left = sp->x - 1;
@@ -2441,6 +3031,13 @@ long FAR PASCAL _export DocProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_LBUTTONDOWN:
         SetFocus(hWnd);
+        {
+            int jnode;
+            jnode = hit_test_js_node((int)LOWORD(lParam), (int)HIWORD(lParam));
+            if (jnode >= 0 && js_fire_node_click((unsigned int)jnode) > 0) {
+                return 0;
+            }
+        }
         href = hit_test_link((int)LOWORD(lParam), (int)HIWORD(lParam));
         if (href > 0U && doc_get_link(href, target, (int)sizeof(target))) {
             navigate_url(target, 1);
@@ -2505,23 +3102,34 @@ static void layout_main(HWND hWnd)
     GetClientRect(hWnd, &rc);
     w = rc.right - rc.left;
     h = rc.bottom - rc.top;
-    btn_block = 31 + 3 + 34 + 3 + 52 + 3 + 44 + 3 + 58 + 3 + 58 + 3 + 68 + 4;
+    btn_block = 29 + 3 + 28 + 3 + 48 + 3 + 40 + 3 + 52 + 3 + 48 + 3 + 28 + 3 + 44 + 3 + 50 + 4;
     url_w = w - btn_block;
     if (url_w < 80) url_w = 80;
 
-    MoveWindow(g_hBack, 4, 4, 24, 24, TRUE);
-    MoveWindow(g_hUrl, 31, 5, url_w, 22, TRUE);
-    x = 34 + url_w;
-    MoveWindow(GetDlgItem(hWnd, ID_GO),          x, 4, 34, 24, TRUE); x += 37;
-    MoveWindow(GetDlgItem(hWnd, ID_GOOGLE),      x, 4, 52, 24, TRUE); x += 55;
-    MoveWindow(GetDlgItem(hWnd, ID_MSFT),        x, 4, 44, 24, TRUE); x += 47;
-    MoveWindow(GetDlgItem(hWnd, ID_CHATGPT),     x, 4, 58, 24, TRUE); x += 61;
-    MoveWindow(GetDlgItem(hWnd, ID_EXAMPLE),     x, 4, 58, 24, TRUE); x += 61;
-    MoveWindow(GetDlgItem(hWnd, ID_AI_SIMPLIFY), x, 4, 68, 24, TRUE);
+    MoveWindow(g_hBack, 4, 4, 22, 24, TRUE);
+    MoveWindow(g_hUrl, 29, 5, url_w, 22, TRUE);
+    x = 32 + url_w;
+    MoveWindow(GetDlgItem(hWnd, ID_GO),          x, 4, 28, 24, TRUE); x += 31;
+    MoveWindow(GetDlgItem(hWnd, ID_GOOGLE),      x, 4, 48, 24, TRUE); x += 51;
+    MoveWindow(GetDlgItem(hWnd, ID_MSFT),        x, 4, 40, 24, TRUE); x += 43;
+    MoveWindow(GetDlgItem(hWnd, ID_CHATGPT),     x, 4, 52, 24, TRUE); x += 55;
+    MoveWindow(GetDlgItem(hWnd, ID_EXAMPLE),     x, 4, 48, 24, TRUE); x += 51;
+    MoveWindow(GetDlgItem(hWnd, ID_AI_SIMPLIFY), x, 4, 28, 24, TRUE); x += 31;
+    MoveWindow(g_hJsBtn,                         x, 4, 44, 24, TRUE); x += 47;
+    MoveWindow(g_hConBtn,                        x, 4, 50, 24, TRUE);
 
-    doc_h = h - TOOLBAR_H - STATUS_H - 6;
-    if (doc_h < 40) doc_h = 40;
-    MoveWindow(g_hDoc, 5, TOOLBAR_H + 2, w - 10, doc_h, TRUE);
+    if (g_con_open && g_hCon) {
+        doc_h = h - TOOLBAR_H - STATUS_H - CON_H - 10;
+        if (doc_h < 40) doc_h = 40;
+        MoveWindow(g_hDoc, 5, TOOLBAR_H + 2, w - 10, doc_h, TRUE);
+        MoveWindow(g_hCon, 5, TOOLBAR_H + doc_h + 6, w - 10, CON_H, TRUE);
+        ShowWindow(g_hCon, SW_SHOW);
+    } else {
+        doc_h = h - TOOLBAR_H - STATUS_H - 6;
+        if (doc_h < 40) doc_h = 40;
+        MoveWindow(g_hDoc, 5, TOOLBAR_H + 2, w - 10, doc_h, TRUE);
+        if (g_hCon) ShowWindow(g_hCon, SW_HIDE);
+    }
 }
 
 static void paint_main_chrome(HWND hWnd)
@@ -2580,6 +3188,7 @@ static void init_doc_pools(void)
     g_hHrefs    = GlobalAlloc(GMEM_MOVEABLE, (DWORD)HREF_POOL_CAP);
     g_hLinkOffs = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)MAX_LINKS * (DWORD)sizeof(unsigned int));
     g_hHist     = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)MAX_HISTORY * (DWORD)HIST_URL_CAP);
+    g_hConBuf   = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)WEB_CON_CAP);
     g_hH5Doc    = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)sizeof(H5_DOC));
     g_hCssCtx   = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (DWORD)sizeof(CSS_CTX));
     if (g_hH5Doc) {
@@ -2594,6 +3203,7 @@ static void init_doc_pools(void)
 
 static void free_doc_pools(void)
 {
+    js_free_all();
     if (g_h5) { h5_free(g_h5); g_h5 = NULL; }
     if (g_hH5Doc) { GlobalUnlock(g_hH5Doc); GlobalFree(g_hH5Doc); g_hH5Doc = NULL; }
     if (g_css) { css_free(g_css); g_css = NULL; }
@@ -2645,16 +3255,28 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         hBtn = CreateWindow("BUTTON", "Example", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                             594, 4, 58, 24, hWnd, (HMENU)ID_EXAMPLE, g_hInst, NULL);
         SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
-        hBtn = CreateWindow("BUTTON", "AI Simplify", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                            655, 4, 68, 24, hWnd, (HMENU)ID_AI_SIMPLIFY, g_hInst, NULL);
+        hBtn = CreateWindow("BUTTON", "AI", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                            655, 4, 28, 24, hWnd, (HMENU)ID_AI_SIMPLIFY, g_hInst, NULL);
         SendMessage(hBtn, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
+        g_hJsBtn = CreateWindow("BUTTON", "JS:off", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                686, 4, 44, 24, hWnd, (HMENU)ID_JS_TOGGLE, g_hInst, NULL);
+        SendMessage(g_hJsBtn, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
+        g_hConBtn = CreateWindow("BUTTON", "Console", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                 733, 4, 50, 24, hWnd, (HMENU)ID_CON_TOGGLE, g_hInst, NULL);
+        SendMessage(g_hConBtn, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_UI], FALSE);
 
         g_hDoc = CreateWindow("Web92DocClass", "",
                               WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP,
                               5, TOOLBAR_H + 2, 680, 400, hWnd, (HMENU)ID_DOC, g_hInst, NULL);
 
+        g_hCon = CreateWindow("EDIT", "",
+                              WS_CHILD | WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+                              5, 440, 680, CON_H, hWnd, (HMENU)ID_CON_EDIT, g_hInst, NULL);
+        SendMessage(g_hCon, WM_SETFONT, (WPARAM)g_fonts[CSS_FONT_CODE], FALSE);
+        if (g_auto_con) g_con_open = 1;
+
         layout_main(hWnd);
-        raw_load_static(g_welcome_html);
+        raw_load_static_far(g_welcome_html);
         g_is_welcome = 1;
         g_is_tls_page = 0;
         g_is_local_file = 0;
@@ -2701,6 +3323,22 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
             return 0;
         }
+        if (wParam == ID_TIMER_JS) {
+            if (!g_js_in_tick && !g_busy && g_js_active && g_js_ok && g_dom && g_js && g_h5) {
+                g_js_in_tick = 1;
+                g_js_dirty = 0;
+                g_js_title_dirty = 0;
+                if (h5_lock(g_h5) == 0) {
+                    (void)j9dom_tick(g_dom, GetTickCount());
+                    g_js_steps = j9_steps(g_js);
+                    h5_unlock(g_h5);
+                }
+                if (g_js_dirty) js_reflow_now();
+                if (g_js_title_dirty) { update_window_title(); g_js_title_dirty = 0; }
+                g_js_in_tick = 0;
+            }
+            return 0;
+        }
         break;
 
     case WM_SIZE:
@@ -2739,6 +3377,20 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         case ID_AI_SIMPLIFY:
             do_ai_simplify();
             return 0;
+        case ID_JS_TOGGLE:
+            g_js_user_mode = g_js_active ? 0 : 1;
+            update_js_btn_label();
+            if (!g_is_welcome && !g_is_error_page && g_raw_len > 0UL) {
+                relayout_doc(1);
+                format_default_status();
+            }
+            return 0;
+        case ID_CON_TOGGLE:
+            g_con_open = !g_con_open;
+            layout_main(hWnd);
+            if (g_con_open) con_sync_ui();
+            InvalidateRect(hWnd, NULL, FALSE);
+            return 0;
         }
         break;
 
@@ -2764,14 +3416,40 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
     if (g_roots_loaded < 0) g_roots_loaded = 0;
     load_key_from_dos_env();
     g_startup_url[0] = '\0';
+    g_auto_jsclick = 0;
+    g_auto_con = 0;
     if (lpCmd && lpCmd[0]) {
+        char raw_cmd[256];
+        char *p;
         i = 0; cmd_len = 0;
-        while (lpCmd[i] == ' ' || lpCmd[i] == '\t' || lpCmd[i] == '"') i++;
-        while (lpCmd[i] && lpCmd[i] != '"' && cmd_len < (int)sizeof(g_startup_url) - 1) {
-            g_startup_url[cmd_len++] = lpCmd[i++];
+        while (lpCmd[i] && cmd_len < (int)sizeof(raw_cmd) - 1) {
+            raw_cmd[cmd_len++] = lpCmd[i++];
         }
-        g_startup_url[cmd_len] = '\0';
-        trim_ws(g_startup_url);
+        raw_cmd[cmd_len] = '\0';
+        trim_ws(raw_cmd);
+        p = raw_cmd;
+        while (*p) {
+            char tok[256];
+            int tlen;
+            while (*p == ' ' || *p == '\t') p++;
+            if (!*p) break;
+            tlen = 0;
+            if (*p == '"') {
+                p++;
+                while (*p && *p != '"' && tlen < (int)sizeof(tok) - 1) tok[tlen++] = *p++;
+                if (*p == '"') p++;
+            } else {
+                while (*p && *p != ' ' && *p != '\t' && tlen < (int)sizeof(tok) - 1) tok[tlen++] = *p++;
+            }
+            tok[tlen] = '\0';
+            if (ci_equals(tok, "/jsclick") || ci_equals(tok, "-jsclick")) {
+                g_auto_jsclick = 1;
+            } else if (ci_equals(tok, "/con") || ci_equals(tok, "-con")) {
+                g_auto_con = 1;
+            } else if (!g_startup_url[0]) {
+                copy_str(g_startup_url, (int)sizeof(g_startup_url), tok);
+            }
+        }
     }
 
     if (!hPrev) {
@@ -2799,9 +3477,9 @@ int PASCAL WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow)
         RegisterClass(&wc);
     }
 
-    hWnd = CreateWindow("Web92Class", "Web92 - HTML5/CSS3 TLS 1.3 Browser",
+    hWnd = CreateWindow("Web92Class", "Web92 - HTML5/CSS3/JS92 TLS 1.3 Browser",
                         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                        32, 24, 728, 508,
+                        28, 18, 744, 548,
                         NULL, NULL, hInst, NULL);
     ShowWindow(hWnd, nShow);
     UpdateWindow(hWnd);
