@@ -1,0 +1,22 @@
+LIBRARY      GL92
+DESCRIPTION  'Windows 3.1 Software OpenGL 1.0-Subset 256-Color 3D DLL'
+EXETYPE      WINDOWS
+STUB         'WINSTUB.EXE'
+CODE         PRELOAD MOVEABLE DISCARDABLE
+DATA         PRELOAD MOVEABLE SINGLE
+HEAPSIZE     4096
+EXPORTS
+    WEP              @1 RESIDENTNAME
+    gl92Begin        @2
+    gl92End          @3
+    gl92Vertex3f     @4
+    gl92Color3f      @5
+    gl92Rotatef      @6
+    gl92Translatef   @7
+    gl92Clear        @8
+    gl92Flush        @9
+    gl92LoadIdentity @10
+    gl92Scalef       @11
+    gl92ClearColor   @12
+    gl92SetSize      @13
+    gl92GetStats     @14
