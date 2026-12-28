@@ -1,0 +1,11 @@
+NAME         TILE92 WINDOWAPI
+DESCRIPTION  'BSP Tiling Window Manager for Windows 3.1 Future Edition'
+EXETYPE      WINDOWS
+STUB         'WINSTUB.EXE'
+CODE         PRELOAD MOVEABLE DISCARDABLE
+DATA         PRELOAD MOVEABLE MULTIPLE
+HEAPSIZE     4096
+STACKSIZE    8192
+EXPORTS
+    WndProc      @1
+    EnumWinProc  @2
