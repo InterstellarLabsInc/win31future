@@ -84,27 +84,27 @@
 #define STATUS_H         24
 #define HIST_URL_CAP     256
 
-/* Colors */
+/* Colors (exact Win31 20-color static palette entries for crisp 256-color rendering) */
 #define COL_WHITE        RGB(255, 255, 255)
 #define COL_FACE         RGB(192, 192, 192)
 #define COL_DKGRAY       RGB(128, 128, 128)
-#define COL_SHADOW       RGB(96, 96, 96)
+#define COL_SHADOW       RGB(128, 128, 128)
 #define COL_BLACK        RGB(0, 0, 0)
-#define COL_TEXT         RGB(28, 32, 40)
-#define COL_H1           RGB(16, 44, 108)
-#define COL_H2           RGB(28, 66, 132)
-#define COL_H3           RGB(42, 60, 88)
-#define COL_LINK         RGB(0, 0, 216)
-#define COL_MUTED        RGB(96, 104, 118)
-#define COL_CODE_BG      RGB(240, 243, 248)
-#define COL_CODE_FG      RGB(36, 48, 64)
-#define COL_BANNER_BG    RGB(235, 241, 250)
-#define COL_BANNER_BD    RGB(168, 188, 220)
-#define COL_TLS_GREEN    RGB(0, 132, 64)
-#define COL_HTTP_AMBER   RGB(172, 112, 0)
-#define COL_ERR_RED      RGB(176, 24, 24)
-#define COL_RULE         RGB(192, 198, 210)
-#define COL_IMG_BG       RGB(242, 244, 248)
+#define COL_TEXT         RGB(0, 0, 0)
+#define COL_H1           RGB(0, 0, 128)
+#define COL_H2           RGB(0, 0, 128)
+#define COL_H3           RGB(0, 0, 0)
+#define COL_LINK         RGB(0, 0, 255)
+#define COL_MUTED        RGB(128, 128, 128)
+#define COL_CODE_BG      RGB(192, 192, 192)
+#define COL_CODE_FG      RGB(0, 0, 0)
+#define COL_BANNER_BG    RGB(192, 192, 192)
+#define COL_BANNER_BD    RGB(128, 128, 128)
+#define COL_TLS_GREEN    RGB(0, 128, 0)
+#define COL_HTTP_AMBER   RGB(128, 128, 0)
+#define COL_ERR_RED      RGB(128, 0, 0)
+#define COL_RULE         RGB(128, 128, 128)
+#define COL_IMG_BG       RGB(192, 192, 192)
 
 /* Packed far structures */
 typedef struct {
@@ -181,7 +181,9 @@ typedef struct {
     char word[128];
     int word_len;
     char btn_buf[64];
+    char btn_aria[64];
     int btn_len;
+    char last_char;
     unsigned char cur_style_word;
     unsigned int cur_href_word;
     int title_len;
@@ -1719,10 +1721,15 @@ static void lay_emit_span_raw(const char *s, int len, unsigned char style, unsig
         }
     }
 
-    /* Space before word if needed */
+    /* Space before word if needed (skip auto-space before closing punctuation) */
     if (g_lay.line_has_content && g_lay.last_space && g_lay.pre_depth == 0) {
-        space_w = measure_str_w(g_lay.hdc, style, " ", 1);
-        if (space_w < 3) space_w = 4;
+        if (s[0] == '.' || s[0] == ',' || s[0] == ';' || s[0] == ':' ||
+            s[0] == '!' || s[0] == '?' || s[0] == ')') {
+            space_w = 0;
+        } else {
+            space_w = measure_str_w(g_lay.hdc, style, " ", 1);
+            if (space_w < 3) space_w = 4;
+        }
     } else {
         space_w = 0;
     }
@@ -1765,6 +1772,7 @@ static void lay_emit_span_raw(const char *s, int len, unsigned char style, unsig
     if (sh > g_lay.line_h) g_lay.line_h = sh;
     g_lay.line_has_content = 1;
     g_lay.last_space = 0;
+    g_lay.last_char = s[len - 1];
     g_lay.blank_count = 0;
     g_lay.visible_chars += len;
 }
@@ -1780,13 +1788,17 @@ static void lay_flush_word(void)
 static void lay_flush_button(void)
 {
     trim_ws(g_lay.btn_buf);
-    if (!g_lay.btn_buf[0]) {
-        copy_str(g_lay.btn_buf, (int)sizeof(g_lay.btn_buf), "Button");
+    if (!g_lay.btn_buf[0] && g_lay.btn_aria[0]) {
+        copy_str(g_lay.btn_buf, (int)sizeof(g_lay.btn_buf), g_lay.btn_aria);
+        trim_ws(g_lay.btn_buf);
     }
-    lay_emit_span_raw(g_lay.btn_buf, (int)strlen(g_lay.btn_buf), ST_BTN, 0U);
+    if (g_lay.btn_buf[0]) {
+        lay_emit_span_raw(g_lay.btn_buf, (int)strlen(g_lay.btn_buf), ST_BTN, 0U);
+        g_lay.last_space = 1;
+    }
     g_lay.btn_len = 0;
     g_lay.btn_buf[0] = '\0';
-    g_lay.last_space = 1;
+    g_lay.btn_aria[0] = '\0';
 }
 
 static void lay_break_block(unsigned int gap_px)
@@ -2090,9 +2102,21 @@ static void handle_html_tag(const char *raw_tag)
         lay_break_block(4U);
         if (!is_close) g_lay.pre_depth++;
         else if (g_lay.pre_depth > 0) g_lay.pre_depth--;
+    } else if (tag_is_name(tp, "span")) {
+        lay_flush_word();
+        if (g_lay.line_has_content &&
+            (g_lay.last_char == '?' || g_lay.last_char == '!' ||
+             g_lay.last_char == '.' || g_lay.last_char == ':' ||
+             g_lay.last_char == ';' || g_lay.last_char == ')' ||
+             g_lay.last_char == ']')) {
+            g_lay.last_space = 1;
+        }
     } else if (tag_is_name(tp, "a")) {
         lay_flush_word();
         if (!is_close) {
+            if (g_lay.line_has_content) {
+                g_lay.last_space = 1;
+            }
             g_lay.in_link = 1;
             g_lay.active_href = 0U;
             if (get_attr(tp, "href", attr1, (int)sizeof(attr1)) && attr1[0]) {
@@ -2103,6 +2127,9 @@ static void handle_html_tag(const char *raw_tag)
         } else {
             g_lay.in_link = 0;
             g_lay.active_href = 0U;
+            if (g_lay.line_has_content) {
+                g_lay.last_space = 1;
+            }
         }
     } else if (tag_is_name(tp, "button")) {
         lay_flush_word();
@@ -2110,6 +2137,11 @@ static void handle_html_tag(const char *raw_tag)
             g_lay.btn_depth++;
             g_lay.btn_len = 0;
             g_lay.btn_buf[0] = '\0';
+            g_lay.btn_aria[0] = '\0';
+            if (!get_attr(tp, "aria-label", g_lay.btn_aria, (int)sizeof(g_lay.btn_aria)) ||
+                !g_lay.btn_aria[0]) {
+                get_attr(tp, "title", g_lay.btn_aria, (int)sizeof(g_lay.btn_aria));
+            }
         } else if (g_lay.btn_depth > 0) {
             g_lay.btn_depth--;
             if (g_lay.btn_depth == 0) {
@@ -2820,7 +2852,21 @@ static void paint_document(HWND hWnd)
                 brc.right = sx + sw;
                 brc.bottom = sy + sh - 1;
                 FillRect(hdc, &brc, hWhite);
-                draw_bevel_rect(hdc, brc.left, brc.top, brc.right, brc.bottom, 1);
+                old_p = (HPEN)SelectObject(hdc, hRule);
+                MoveTo(hdc, brc.left, brc.bottom - 1);
+                LineTo(hdc, brc.left, brc.top);
+                LineTo(hdc, brc.right - 1, brc.top);
+                SelectObject(hdc, old_p);
+                old_p = (HPEN)SelectObject(hdc, (HPEN)GetStockObject(BLACK_PEN));
+                MoveTo(hdc, brc.left + 1, brc.bottom - 2);
+                LineTo(hdc, brc.left + 1, brc.top + 1);
+                LineTo(hdc, brc.right - 2, brc.top + 1);
+                SelectObject(hdc, old_p);
+                old_p = (HPEN)SelectObject(hdc, hBanPen);
+                MoveTo(hdc, brc.right - 1, brc.top);
+                LineTo(hdc, brc.right - 1, brc.bottom - 1);
+                LineTo(hdc, brc.left - 1, brc.bottom - 1);
+                SelectObject(hdc, old_p);
                 SetTextColor(hdc, COL_MUTED);
                 tx = sx + 6;
                 ty = sy + 5;
