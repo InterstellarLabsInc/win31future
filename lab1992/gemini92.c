@@ -179,7 +179,7 @@ static void set_status(const char *msg) {
     lstrcpyn(g_status, msg, sizeof(g_status));
     g_status[sizeof(g_status) - 1] = 0;
     if (g_hWnd) {
-        InvalidateRect(g_hWnd, NULL, FALSE);
+        InvalidateRect(g_hWnd, NULL, TRUE);
         UpdateWindow(g_hWnd);
     }
 }
@@ -1546,8 +1546,13 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         SetTextColor(hdc, RGB(0, 0, 0));
         TextOut(hdc, 10, 14, "Prompt:", 7);
 
-        /* Key status indicator badge on button row */
-        br = CreateSolidBrush(lstrlen(g_api_key) > 0 ? RGB(0, 168, 48) : RGB(192, 48, 0));
+        /* Key status indicator badge on button row (clear background first) */
+        r.left = 404;
+        r.top = 40;
+        r.right = cw - 6;
+        r.bottom = 66;
+        FillRect(hdc, &r, (HBRUSH)GetStockObject(LTGRAY_BRUSH));
+        br = CreateSolidBrush(lstrlen(g_api_key) > 0 ? RGB(0, 128, 0) : RGB(128, 0, 0));
         r.left = 408;
         r.top = 46;
         r.right = 420;
@@ -1556,7 +1561,12 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         DeleteObject(br);
         TextOut(hdc, 425, 45, g_key_badge, lstrlen(g_key_badge));
 
-        /* Bottom sunken status bar */
+        /* Bottom sunken status bar (erase interior before repainting text) */
+        r.left = 11;
+        r.top = ch - 24;
+        r.right = cw - 10;
+        r.bottom = ch - 6;
+        FillRect(hdc, &r, (HBRUSH)GetStockObject(LTGRAY_BRUSH));
         pen_dk = CreatePen(PS_SOLID, 1, RGB(128, 128, 128));
         pen_wh = CreatePen(PS_SOLID, 1, RGB(255, 255, 255));
         old_pen = (HPEN)SelectObject(hdc, pen_dk);
@@ -1572,16 +1582,20 @@ long FAR PASCAL _export WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         DeleteObject(pen_dk);
         DeleteObject(pen_wh);
 
-        br = CreateSolidBrush(g_online ? RGB(0, 192, 56) :
-            (g_waiting ? RGB(230, 176, 0) :
-            (g_net_ready ? RGB(176, 128, 0) : RGB(180, 0, 0))));
+        br = CreateSolidBrush(g_online ? RGB(0, 128, 0) :
+            (g_waiting ? RGB(128, 128, 0) :
+            (g_net_ready ? RGB(128, 128, 0) : RGB(128, 0, 0))));
         r.left = 16;
         r.top = ch - 20;
         r.right = 26;
         r.bottom = ch - 10;
         FillRect(hdc, &r, br);
         DeleteObject(br);
-        TextOut(hdc, 32, ch - 21, g_status, lstrlen(g_status));
+        r.left = 30;
+        r.top = ch - 23;
+        r.right = cw - 12;
+        r.bottom = ch - 7;
+        ExtTextOut(hdc, 32, ch - 21, ETO_CLIPPED, &r, g_status, lstrlen(g_status), NULL);
 
         if (old_font) {
             SelectObject(hdc, old_font);
