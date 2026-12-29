@@ -38,6 +38,15 @@ Watch a narrated **10:55** walkthrough (`1280×720` H.264, `30.3 MB`) covering *
 
 ## Screenshots
 
+### `PORTAL92.EXE` — Recursive Non-Euclidean *Portal* Clone (16-Bit C 6.0 + OPL3)
+*Pure ANSI C89, zero FPU, `31,520 B` Win16 `.EXE` with custom bottom-up 256-color Aperture/Synthwave `HPALETTE` & 16-level fog LUT. True **depth-3 recursive see-through portals**, virtual portal-projected **3D Weighted Companion Cube**, momentum-preserving teleportation, pressure buttons + glowing floor conduits, 64-slot **time-rewind** ring buffer (`Backspace`/`U`), live **Chamber Architect** map editor (`Tab`), 4 test chambers, and Yamaha **OPL3** FM audio (`0x388/0x389`).*
+
+| Chamber 01: Through Cyan Portal to Companion Cube | Chamber 02: Depth-3 Infinite Hall of Mirrors | Chamber Architect Editor (`Tab`) |
+|---|---|---|
+| ![PORTAL92 Chamber 01 — live see-through portal showing Companion Cube](docs/portal92_ch1.png) | ![PORTAL92 Chamber 02 — depth-3 recursive portals](docs/portal92_ch2.png) | ![PORTAL92 Chamber Architect map editor](docs/portal92_edit.png) |
+
+**Controls:** `WASD` / Arrows move · `Q` / Left-Right turn · `LMB` / `Z` / `1` / `Space` Cyan Portal · `RMB` / `X` / `2` Orange Portal · `E` / `F` pickup/drop Companion Cube · `Backspace` / `U` hold to rewind time · `Tab` Chamber Architect (`0–5` brush) · `N` next chamber · `R` reset · `M` mute OPL3.
+
 ### Live Direct Gemini REST (`GEMINI92.EXE` → `TLS 1.3 X.509 OK | HTTP 200`, Key Hidden)
 *Real live `HTTP 200` response from `generativelanguage.googleapis.com:443` straight from March 1992 Windows 3.1 with `GEMINI_API_KEY` injected only in memory (`Key: SET (len=53)`, zero key shown, zero host proxy).*
 ![GEMINI92 live HTTP 200 TLS 1.3 X.509 response](docs/gemini92_live_http200.png)
