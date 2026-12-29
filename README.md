@@ -11,7 +11,46 @@ A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)**
 
 ---
 
+## 10-Minute Full Demo Video
+
+Watch a narrated **10:55** walkthrough (`1280×720` H.264, `30.3 MB`) covering **every major feature live inside genuine Windows 3.1 Future Edition** — including live `HTTP 200` Gemini API replies over `TLS 1.3 X.509 OK` (API key kept strictly in memory and never shown), `WEB92` HTML5/CSS3/Google PNG, `JS92` + `JSJIT92` (`501.0×` x86 JIT), `WEBAG92` tool-use agent, `GITHUB92` live commits, 3D/demoscene/Game Boy, SB16/OPL3 synth, modern shell tools, and all 5 Ring-0 VxDs in 386 Enhanced Mode:
+
+- **[Watch / Download `docs/win31future_demo.mp4` (`10:55`, `30.3 MB`, 1280×720 H.264 + AAC)](docs/win31future_demo.mp4)**
+
+| Time | Chapter | Highlights |
+|---|---|---|
+| `00:00` | **01. Boot & Origins** | `WIN.COM` `560×400` RLE4 splash, `BOOTANIM`, `S3BENCH`, `PAN92`, bootable `1.44 MB` FAT12 floppy + OPL3 `Cmaj9` |
+| `00:41` | **02. Clean Boot & `S3FUT.DRV`** | Clean Program Manager boot, `800×600×256`, MS Mouse 8.20 PS/2, `WIN95UI`, `FUTURECP.CPL`, `FLOW92`, `MD92` |
+| `01:22` | **03. Classic 1992 Source Mods** | Modified `CALC`, `CLOCK`, `WINMINE`, twin-pane `WINFIL92` (BMP/hex/treemap/ZIP), 7 ProgMan groups |
+| `01:51` | **04. NE2000, TLS 1.3 & X.509** | `PKTSPY92` DoH & NE2000 ring, `VAULT92` TOTP/AEAD, `WASMNET` Ed25519 VM, zero-trust `ROOTS92.RES` |
+| `02:42` | **05. `WEB92.EXE` HTML5/CSS3 & Web** | `TEST_CSS.HTM`, live `google.com` PNG logo, `microsoft.com`, `chatgpt.com`, honest search gate, live **AI Simplify** |
+| `03:39` | **06. `JS92` & `JSJIT92` (`501×` JIT)** | `TEST_JS.HTM` DOM/CSSOM/Console, standalone `JS92.EXE` REPL, real 80286 JIT (`364.8×–501.0×`, `MATCH=1` 4/4) |
+| `04:36` | **07. Live Gemini Over TLS 1.3 X.509** | Real `HTTP 200` `GEMINI92.EXE` reply (key hidden!), live `WEBAG92` 6-tool `function_declarations` agent |
+| `05:27` | **08. AI Productivity & Dev Suite** | Live `SHEET92` `=AI()` + 256c chart, `NEINSPEC` 16-bit x86 disasm, `WINDEV92`, `VBDESIGN`, `RESED92`, `EMU6502` |
+| `06:23` | **09. Live 2026 Internet From 1992** | `GITHUB92` live `win31future` commits, `CHAIN92` BTC PoW, `DESK92`, `WIKI92`, `MAIL92`/`SSH92`/`IRCS92`/`IOT92`, `WINUPD92`/`CLOUD92`/`WSPONG92`/`NTP92` |
+| `07:17` | **10. 3D, Demoscene & Emulators** | `DOOM256`, Mode-7 `KART92`, `QR92`, `DEMO92`, `SHADE92` JIT, `FLUID92`, `GB92`, `GL92.DLL` |
+| `07:58` | **11. Sound Blaster 16 & OPL3** | 4-op `SYNTH92` FM synth, `AUDIO92` HTTPS PCM/ADPCM streaming, `SCOPE92`, `TRACK92`, `MOD92`, `CHIP8WIN` |
+| `08:40` | **12. Shell, Tiling & Live Keynote** | `SPOT92`, `TILE92`, `EXPOSE92`, `CLIP92`, and `STAGE92` keynote deck inside Windows 3.1 |
+| `09:27` | **13. 386 Enhanced & 5 Ring-0 VxDs** | `WIN /3 /N /B`, `VMVIEW92` (`CR3=001DD000`), `RING0DBG`, `PORTVIEW`, `TASKPRO`, `0` `INT 6` errors |
+| `10:14` | **14. Recap & How to Run** | Full architecture tally, public repo layout, and `./START.SH` quick start |
+
+---
+
 ## Screenshots
+
+### Live Direct Gemini REST (`GEMINI92.EXE` → `TLS 1.3 X.509 OK | HTTP 200`, Key Hidden)
+*Real live `HTTP 200` response from `generativelanguage.googleapis.com:443` straight from March 1992 Windows 3.1 with `GEMINI_API_KEY` injected only in memory (`Key: SET (len=53)`, zero key shown, zero host proxy).*
+![GEMINI92 live HTTP 200 TLS 1.3 X.509 response](docs/gemini92_live_http200.png)
+
+### Live `WEBAG92` Tool-Use Browser Agent (`TLS 1.3 X509_OK=1`, 6 DOM/JS92 Tools)
+*Live `fetch_url("C:\LAB1992\TEST_JS.HTM")` → real TLS 1.3 `X509_OK=1` Gemini `function_declarations` probe → live `inspect_dom()` trace beside parsed DOM metadata.*
+![WEBAG92 live TLS 1.3 X.509 DOM/JS92 tool trace](docs/webag92_live_tls13.png)
+
+### Live `SHEET92` AI Spreadsheet (`=AI()` Over TLS 1.3 + 256-Color Chart)
+![SHEET92 live =AI() cell update over TLS 1.3](docs/sheet92_live_ai.png)
+
+### Live `GITHUB92` Client (`api.github.com` → `InterstellarLabsInc/win31future`, `HTTP 200`)
+![GITHUB92 live repository commits over TLS 1.3](docs/github92_live_commits.png)
 
 ### Native 16-bit HTML5 + CSS3 Engine (`WEB92.EXE` → `C:\LAB1992\TEST_CSS.HTM`)
 *Flexbox navbar, `:root` custom properties (`--var`), 3 equal-height rounded cards, yellow `<mark>`, `<code>`, `<blockquote>`, styled `<table>` with `colspan`, UTF-8 CP1252 entities (`©`, `café`), and `display:none` / `<script>` truly hidden — `DOM 126 | CSS 27 | Box 26`.*
