@@ -17,6 +17,15 @@ A real build of the **Microsoft Windows 3.1 RTM (Build 3.10.0.103, March 1992)**
 *Flexbox navbar, `:root` custom properties (`--var`), 3 equal-height rounded cards, yellow `<mark>`, `<code>`, `<blockquote>`, styled `<table>` with `colspan`, UTF-8 CP1252 entities (`©`, `café`), and `display:none` / `<script>` truly hidden — `DOM 126 | CSS 27 | Box 26`.*
 ![WEB92 native HTML5 + CSS3 showcase](docs/web92_css_test.png)
 
+### Self-Hosted 16-bit x86 JIT Compiler for `JS92` (`JSJIT92.EXE`, up to `501.0x` faster!)
+![JSJIT92 real 80286 JIT benchmark and disassembly](docs/jsjit92_bench.png)
+
+### Direct Gemini Live Tool-Use Browser Agent (`WEBAG92.EXE`, `X.509 OK`, 6 DOM/JS Tools)
+![WEBAG92 live DOM/JS92 tool trace over TLS 1.3 X.509](docs/webagent92.png)
+
+### Bootable `1.44 MB` FAT12 Live Floppy (`BUILD_FLOPPY.SH`, MASM 5.10 + Real-Mode OPL3 `Cmaj9`)
+![Bootable 1.44 MB Future Edition Live Floppy](docs/floppy_144_boot.png)
+
 ### Native 16-bit JavaScript Engine (`JS92` + `JS92DOM` inside `WEB92.EXE`)
 ![WEB92 live JS92 interactive DOM/CSSOM/Console showcase](docs/web92_js_test.png)
 
