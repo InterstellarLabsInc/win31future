@@ -41,6 +41,8 @@ Watch a narrated **10:55** walkthrough (`1280×720` H.264, `30.3 MB`) covering *
 ### `PORTAL92.EXE` — Recursive Non-Euclidean *Portal* Clone (16-Bit C 6.0 + OPL3)
 *Pure ANSI C89, zero FPU, `31,520 B` Win16 `.EXE` with custom bottom-up 256-color Aperture/Synthwave `HPALETTE` & 16-level fog LUT. True **depth-3 recursive see-through portals**, virtual portal-projected **3D Weighted Companion Cube**, momentum-preserving teleportation, pressure buttons + glowing floor conduits, 64-slot **time-rewind** ring buffer (`Backspace`/`U`), live **Chamber Architect** map editor (`Tab`), 4 test chambers, and Yamaha **OPL3** FM audio (`0x388/0x389`).*
 
+- **[Watch / Download `docs/portal92_gameplay.mp4` (`0:33`, `4.2 MB`, 1280×720 H.264 + synced OPL3 FM audio)](docs/portal92_gameplay.mp4)** — real gameplay recorded straight from Windows 3.1: Chamber 01 see-through Cyan portal → plasma laser shot → walk through portal (`WARPS:1`, `DEPTH:2` parallax) → pickup Companion Cube → drop on switch (`EXIT DOOR UNLOCKED!`) → Chamber 02 `DEPTH:3` Hall of Mirrors → live VHS time-rewind → Chamber Architect editor → Chambers 03 & 04.
+
 | Chamber 01: Through Cyan Portal to Companion Cube | Chamber 02: Depth-3 Infinite Hall of Mirrors | Chamber Architect Editor (`Tab`) |
 |---|---|---|
 | ![PORTAL92 Chamber 01 — live see-through portal showing Companion Cube](docs/portal92_ch1.png) | ![PORTAL92 Chamber 02 — depth-3 recursive portals](docs/portal92_ch2.png) | ![PORTAL92 Chamber Architect map editor](docs/portal92_edit.png) |
