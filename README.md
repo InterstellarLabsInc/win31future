@@ -38,6 +38,15 @@ Watch a narrated **10:55** walkthrough (`1280×720` H.264, `30.3 MB`) covering *
 
 ## Screenshots
 
+### `GPT92.EXE` — 100% Offline 16-Bit Transformer LLM (INT8, Zero FPU, MASM 5.10A)
+*Genuine **541,536-parameter Llama-style decoder-only Transformer** (`4L / 96D / 6H`, `head_dim=16`, `FFN=256`, `vocab=512` byte-level BPE, `ctx=64`, **`528.0 KB` INT8 weights**) running **100% offline** inside real 1992 Windows 3.1 (`ne2000=false`, zero COM ports, zero TLS/network imports — NE imports are strictly `KERNEL`, `GDI`, `USER`). Pure fixed-point C 6.0 (`gpt92eng.c`) linked verbatim against a hand-written 1992 **MASM 5.10A** `.286` INT8 matvec kernel (`GPT92K.OBJ`, `874 B` code, `0 B` DGROUP). Static `DGROUP=5,776 B` (`DGROUP+HEAP+STACK=20,112 B`), all tensors (`<= 49,152 B` each) and KV cache in `GlobalAlloc` far segments, streaming 1 real token per `WM_TIMER` tick with live lower-triangular **causal attention heatmap**, **top-8 next-token probabilities**, sparkline, and optional Ring-0 `PORTMON.386` probe (`PM386: 14` live in `WIN /3 /N /B`).*
+
+![GPT92 offline 16-bit INT8 Transformer LLM running live in Windows 3.1](docs/gpt92_offline_llm.png)
+
+- **Bit-exact pure-integer parity**: Verified **32/32 generated token IDs** and **8/8 step-0 top-8 candidate order** inside live Windows 3.1 (`logs/GPT92.LOG`, `WIN /3 /N /B`, `ne2000=false`, `MS_TOTAL=1318 ms`, **`24.27 tok/s`** displayed on final frame) against the pure-integer Python reference (`tmp/gen_gpt92_model.py`, which also matched `gpt92eng.c` under GCC ASan/UBSan across **120/120** tokens and **24/24** step-0 top-8 `logit_q12` values):
+  - **`"Once upon a time"`** → `", there was a little girl named Lily. She had a big, red ball. Lily loved to play with her ball. She would run and"` (exact match)
+- **Model training**: TinyStories English slice (`22,841` stories, `7.3M` BPE tokens, STE INT8-QAT, final val loss FP32=`1.6767` / INT8-QAT=`1.6922`). Artifacts: `windows/GPT92.EXE` (`41,301 B`), `windows/GPT92.MOD` (`567,750 B`), `windows/GPT92.TOK` (`4,689 B`).
+
 ### `PORTAL92.EXE` — Recursive Non-Euclidean *Portal* Clone (16-Bit C 6.0 + OPL3)
 *Pure ANSI C89, zero FPU, `31,520 B` Win16 `.EXE` with custom bottom-up 256-color Aperture/Synthwave `HPALETTE` & 16-level fog LUT. True **depth-3 recursive see-through portals**, virtual portal-projected **3D Weighted Companion Cube**, momentum-preserving teleportation, pressure buttons + glowing floor conduits, 64-slot **time-rewind** ring buffer (`Backspace`/`U`), live **Chamber Architect** map editor (`Tab`), 4 test chambers, and Yamaha **OPL3** FM audio (`0x388/0x389`).*
 
